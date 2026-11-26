@@ -166,8 +166,7 @@ export class Engine {
     this.orbitControls.maxPolarAngle = Math.PI / 2 - 0.02;
 
     this.gizmo = new TransformControls(this.dirCam, els.dirCanvas);
-    // più grande del predefinito: frecce e anelli si afferrano anche nella vista regia piccola
-    this.gizmo.setSize(1.6);
+    this.gizmo.setSize(0.8);
     this.gizmoHelper = this.gizmo.getHelper();
     this.scene.add(this.gizmoHelper);
     this.gizmo.addEventListener('dragging-changed', e => {

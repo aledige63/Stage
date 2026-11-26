@@ -29,13 +29,20 @@ italiano è in [PIANO.md](PIANO.md)).
   its size in meters (x × y × z), also for objects imported from Blender. The Compiler prompt gives
   the size of the shapes that stand for a subject ("The white box is about 3.9 m long, 2.4 m wide
   and 0.9 m tall"), so the model gets the scale of the car.
-- The move, rotate and scale gizmo in the director view is twice as big, so arrows, rings and
-  handles are easier to grab.
+- **Number fields** no longer show the browser's up/down arrows, which in the narrow position,
+  rotation and scale fields covered the value. Change a value by typing (a comma works as decimal
+  point too), with the ↑/↓ keys (Shift for finer steps), or by dragging the axis letter (X, Y, Z)
+  left or right.
 
 ### Fixed
 - **Rotating an object with the gizmo** past 90° around the vertical axis no longer flips the
   rotation fields to values like 180 / 80 / 180: the object keeps the angles it had (100°, 200°, …),
   and the animation between two keyframes no longer tumbles around the other axes.
+- **Imported objects in the Compiler prompt**: a Blender object marked as a subject is now called by
+  the name given to it in Stage, as in the original and Ref2VA prompts, instead of its node name in
+  the GLB file (such as "Object_2").
+- **Typing in number fields**: emptying a field no longer puts a 0 back at once, so a value like
+  −90 can be typed (fields for position, rotation, scale, camera height and duration).
 
 ## [0.9.0] — 2026-11-26
 

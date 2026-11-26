@@ -151,6 +151,10 @@ The dialog shows three prompts:
   character of the cut), with no sections and no `<Subject 1>`/`<Video 1>` tokens. A simple shape
   (say, a box for a car) becomes another subject to map if you tick "Stands for a subject in the
   final video" in its properties.
+  > **Note:** this applies to meshes imported from Blender too, and the box starts **unticked**. If
+  > you replace a mapped shape (say, the car's box) with an imported model, tick the box again on the
+  > new object: otherwise the Compiler treats it as a set block to leave out ("Exclude … the simple
+  > 3D blocks") and maps it to no subject.
 - **Ref2VA prompt (example)**, collapsed below it: pieces labeled `subject_definitions`,
   `retention_analysis` and `detailed_description`, using the placeholders you set (default
   `<Subject 1>` and `<Video 1>`).

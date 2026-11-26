@@ -152,6 +152,10 @@ La finestra mostra tre prompt:
   (per associarlo al personaggio del cut) e non ci sono sezioni né `<Subject 1>`/`<Video 1>`.
   Un oggetto semplice (per esempio un parallelepipedo per un'auto) diventa un altro soggetto da
   associare se spunti «Rappresenta un soggetto nel video finale» nelle sue proprietà.
+  > **Attenzione:** vale anche per le mesh importate da Blender, e la casella parte **vuota**. Se
+  > sostituisci una forma già associata (es. il parallelepipedo dell'auto) con un modello importato,
+  > spunta di nuovo la casella sul nuovo oggetto: altrimenti il Compiler lo tratta come un blocco di
+  > scena da escludere («Exclude … the simple 3D blocks») e non lo associa a nessun soggetto.
 - **Prompt per Ref2VA (esempio)**, richiuso sotto il primo: pezzi con le etichette
   `subject_definitions`, `retention_analysis` e `detailed_description`, con i segnaposto che imposti
   (di base `<Subject 1>` e `<Video 1>`).

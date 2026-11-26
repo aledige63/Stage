@@ -654,3 +654,34 @@ describe('rotazione dal gizmo', () => {
     expect(Math.abs(back.dot(q))).toBeCloseTo(1, 6);
   });
 });
+
+describe('campi numerici', () => {
+  it('accetta numeri con punto o virgola, non testo a metà', async () => {
+    const { parseNum } = await import('../ui/NumInput');
+    expect(parseNum('-90')).toBe(-90);
+    expect(parseNum('1,5')).toBe(1.5);
+    expect(parseNum('.25')).toBe(0.25);
+    expect(parseNum('3.')).toBe(3);
+    for (const s of ['', '-', '+', '.', '1e', 'abc', '1,2,3']) expect(parseNum(s)).toBeNull();
+  });
+});
+
+describe('oggetto importato nel prompt per il Compiler', () => {
+  it('usa il nome scelto in Stage, come gli altri prompt', () => {
+    const car = {
+      ...mannequin, id: 'car', kind: 'importato' as const, name: 'Object_2', label: 'Range Rover', mapped: true, source: 0, pos: [2, 0, 0] as Vec3,
+      keys: [
+        { id: 'k1', time: 0, pos: [2, 0, 0] as Vec3, rot: [0, 0, 0] as Vec3, scale: [1, 1, 1] as Vec3, easing: 'inout' as const },
+        { id: 'k2', time: 4, pos: [2, 0, -6] as Vec3, rot: [0, 0, 0] as Vec3, scale: [1, 1, 1] as Vec3, easing: 'inout' as const },
+      ],
+    };
+    setState({ objects: [mannequin, car] });
+    const s = store.getState();
+    const compiler = generateCompilerPrompt(s);
+    expect(generatePrompt(s)).toContain('Range Rover');
+    expect(compiler).toContain('Range Rover represent');
+    expect(compiler).toContain('not the gray mannequin or Range Rover shapes');
+    expect(compiler).toContain('the subject mapped to Range Rover');
+    expect(compiler).not.toContain('Object_2');
+  });
+});

@@ -153,7 +153,8 @@ kbd {
 .vec { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
 .vec-label { width: 92px; flex: none; font-size: 12px; color: var(--muted); }
 .num { flex: 1; display: flex; align-items: center; gap: 3px; min-width: 0; }
-.num span { font-size: 10px; color: var(--muted); }
+.num span { font-size: 10px; color: var(--muted); cursor: ew-resize; user-select: none; touch-action: none; }
+.num span:hover { color: var(--text); }
 .num input {
   width: 100%;
   min-width: 0;
@@ -218,8 +219,8 @@ kbd {
 .spacer { flex: 1; }
 .muted { color: var(--muted); font-size: 12px; }
 label.inline { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-label.inline input[type=number] { width: 56px; }
-select, label.inline input[type=number] {
+label.inline input.numinput { width: 56px; }
+select, label.inline input.numinput {
   background: var(--field);
   color: var(--text);
   border: 1px solid var(--line);

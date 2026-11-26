@@ -593,8 +593,9 @@ export function generateCompilerPrompt(s: AppState): string {
   /** personaggio (manichino) o soggetto (auto, animale, oggetto...) */
   const noun = (o: SceneObject) => (isMannequin(o) ? 'character' : 'subject');
   const group = allMann ? 'characters' : 'subjects';
+  // un oggetto importato si chiama come negli altri prompt: il nome scelto dall'utente, se c'è
   const guideName = (o: SceneObject) => isMannequin(o) ? `the ${COLOR_EN[o.color ?? 'grigio']} ${shape}`
-    : o.kind === 'importato' ? `the ${o.name}` : `the ${COLOR_EN[o.color ?? 'grigio']} ${GUIDE_KIND[o.kind as keyof typeof GUIDE_KIND]}`;
+    : o.kind === 'importato' ? (o.label?.trim() || `the ${o.name}`) : `the ${COLOR_EN[o.color ?? 'grigio']} ${GUIDE_KIND[o.kind as keyof typeof GUIDE_KIND]}`;
   const charName = (o: SceneObject) => (many ? `the ${noun(o)} mapped to ${guideName(o)}` : `the mapped ${noun(o)}`);
   // dopo la prima menzione basta "the character" se il manichino è l'unico personaggio
   const onlyChar = figures.filter(isMannequin).length === 1;
@@ -630,7 +631,7 @@ export function generateCompilerPrompt(s: AppState): string {
       ? `${CAP(names)} represent their assigned ${group}' ${what}. Their ${look} and environment come from separate references.`
       : `${CAP(names)} represents its assigned ${noun(figures[0])}'s ${what}. Its ${look} and environment come from separate references.`);
     // la forma con il suo colore ("red mannequin", "blue box"), oppure il nome dell'oggetto importato
-    const shapes = [...new Set(figures.map(o => (o.kind === 'importato' ? o.name : guideName(o).replace(/^the /, ''))))];
+    const shapes = [...new Set(figures.map(o => guideName(o).replace(/^the /, '')))];
     // misure delle forme che stanno per un soggetto (un'auto...): danno a H3 la scala
     const sizes = figures.filter(o => !isMannequin(o)).map(o => {
       const d = objectSize(o, objectAt(o, 0).scale);

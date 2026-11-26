@@ -483,5 +483,18 @@ Si fa solo se i test della fase 8 mostrano che posa e movimento del soggetto inf
 - **2026-11-26** — Gizmo degli oggetti: ruotando oltre 90° attorno alla verticale gli angoli di
   Eulero di three.js (|y| ≤ 90) diventavano 180/80/180, con campi illeggibili e capriole su X e Z
   nell'interpolazione tra keyframe. Ora si sceglie la scomposizione più vicina agli angoli di prima
-  (`continuousEuler` in engine/rotation.ts). Gizmo portato da 0,8 a 1,6: le frecce erano troppo
-  piccole per afferrarle. 74 test.
+  (`continuousEuler` in engine/rotation.ts). 74 test.
+- **2026-11-26** — Campi numerici: le frecce native del browser coprivano il valore nei campi stretti
+  di posizione/rotazione/scala (l'utente intendeva queste, non il gizmo: riportato a 0,8 dopo averlo
+  ingrandito per errore). Frecce nascoste in tutti i campi numerici; restano i tasti ↑/↓ e si
+  trascina la lettera dell'asse per cambiare il valore (un passo ogni 4 px, Shift = un decimo).
+- **2026-11-26** — Nei campi numerici lo 0 era incancellabile: l'`<input type="number">` controllato
+  mandava 0 appena il campo si svuotava (e "-" da solo vale vuoto), quindi "-90" non si scriveva.
+  Nuovo `NumInput` (ui/NumInput.tsx), campo di testo che tiene ciò che si digita finché è attivo e
+  manda il valore solo quando è un numero (accetta la virgola); ↑/↓ di un passo, Invio conferma.
+  Usato in posizione/rotazione/scala, altezza camera e durata. 75 test.
+- **2026-11-27** — L'utente ha sostituito il parallelepipedo blu con una mesh da Blender: nel prompt per
+  il Compiler non la ritrovava. Causa: per un oggetto importato segnato come soggetto il Compiler usava
+  il nome del nodo nel GLB (es. "Object_2"), mentre Originale e Ref2VA usano il nome dato in Stage.
+  Ora anche il Compiler usa quel nome (in associazione, "Render … not the … shapes", entrate e
+  movimenti). 76 test.

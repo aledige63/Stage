@@ -10,6 +10,7 @@ import {
 import { press, release } from '../engine/input';
 import { currentPose, currentSubject, effectiveCamera, lockTarget, toBaseCamera } from '../engine/subjectMotion';
 import { moveObject, setLock } from '../timeline';
+import { NumInput } from './NumInput';
 import { importBlenderFile, removeBlenderScene } from '../engine/blenderImport';
 import { objectLabel, useT, type TKey } from '../i18n';
 
@@ -94,11 +95,31 @@ const PLUS_SIGN: Partial<Record<Action, number>> = { pan: -1, roll: 1 };
 function NumField({ label, value, step, onChange, min, max }: {
   label: string; value: number; step: number; onChange: (v: number) => void; min?: number; max?: number;
 }) {
+  // trascinare la lettera a destra/sinistra cambia il valore di un passo ogni 4 px (Shift = fine)
+  const scrub = (e: React.PointerEvent<HTMLSpanElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const x0 = e.clientX;
+    const v0 = value;
+    const decimals = (String(step).split('.')[1] ?? '').length + 1;
+    const move = (m: PointerEvent) => {
+      const k = m.shiftKey ? 0.1 : 1;
+      let v = v0 + Math.round((m.clientX - x0) / 4) * step * k;
+      if (min !== undefined) v = Math.max(min, v);
+      if (max !== undefined) v = Math.min(max, v);
+      onChange(Number(v.toFixed(decimals)));
+    };
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
   return (
     <label className="num">
-      <span>{label}</span>
-      <input type="number" step={step} min={min} max={max} value={Number(value.toFixed(3))}
-        onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v)) onChange(v); }} />
+      <span onPointerDown={scrub} title="↔">{label}</span>
+      <NumInput step={step} min={min} max={max} value={value} onChange={onChange} />
     </label>
   );
 }
@@ -123,11 +144,10 @@ function CameraSection() {
         <div><span>{t('cam.distance')}</span><b>{distance(camera).toFixed(2)} m</b></div>
         <div className="editable" title={t('cam.heightField')}>
           <span>{t('cam.height')}</span>
-          <input type="number" step={0.05} min={MIN_HEIGHT} value={Number(camera.pos[1].toFixed(2))} aria-label={t('cam.heightField')}
-            onChange={e => {
-              const y = Number(e.target.value);
+          <NumInput step={0.05} min={MIN_HEIGHT} digits={2} value={camera.pos[1]} aria-label={t('cam.heightField')}
+            onChange={y => {
               const s = store.getState();
-              if (Number.isFinite(y)) setState({ camera: toBaseCamera(s, setHeight(effectiveCamera(s), Math.max(MIN_HEIGHT, y))) });
+              setState({ camera: toBaseCamera(s, setHeight(effectiveCamera(s), y)) });
             }} />
           <b>m</b>
         </div>

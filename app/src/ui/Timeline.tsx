@@ -7,6 +7,7 @@ import {
 } from '../timeline';
 import { objectLabel, useT, type TKey } from '../i18n';
 import { KeyMenu, type KeyMenuTarget } from './KeyMenu';
+import { NumInput } from './NumInput';
 
 type OpenMenu = (e: React.MouseEvent, key: string, obj?: string) => void;
 
@@ -276,8 +277,7 @@ export function Timeline() {
         </label>
         <label className="inline">
           {t('tl.duration')}
-          <input type="number" min={DURATION_MIN} max={DURATION_MAX} step={0.5} value={duration}
-            onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v)) setDuration(v); }} />
+          <NumInput min={DURATION_MIN} max={DURATION_MAX} step={0.5} value={duration} onChange={setDuration} />
           s
         </label>
         <div className="seg">
