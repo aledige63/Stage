@@ -4,6 +4,39 @@ All notable changes to Stage are listed here. Versions follow MAJOR.MINOR.PATCH.
 Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese; il diario di sviluppo in
 italiano è in [PIANO.md](PIANO.md)).
 
+## [Unreleased]
+
+### Added
+- **Follow shots**: in the Camera panel, **Camera follows** makes the camera travel with an object
+  (the locked one, the main subject by default), keeping its distance: *Parallel* (it moves with the
+  object, like a tracking dolly alongside it) or *Behind* (it also turns when the object turns).
+  Keyframes then store the camera relative to the object, so a push-in or an orbit happens around
+  it while it walks; turning the follow on without keyframes keeps the current framing. The camera
+  path in the director view shows the real path. The prompts say "the camera travels with the
+  subject, moving backward ahead of it / following behind it / alongside it", describe camera moves
+  relative to the followed object and the followed subject's path by its own direction
+  ("moves 3.0 m forward").
+- **Lock point moved with the gizmo**: with the target locked, select the target in the director
+  view and drag it to move the lock point on the object; it stays attached as the object moves and
+  turns.
+
+### Changed
+- The Compiler prompt counter now shows only the number of characters: the Compiler's guide field
+  now accepts 10,000 characters (it was 2,500), so the over-limit warning is gone.
+- The Compiler prompt names the shapes not to render with their color ("not the red mannequin or
+  blue box shapes").
+- **Object size**: the properties of every object (except mannequins, which have their height) show
+  its size in meters (x × y × z), also for objects imported from Blender. The Compiler prompt gives
+  the size of the shapes that stand for a subject ("The white box is about 3.9 m long, 2.4 m wide
+  and 0.9 m tall"), so the model gets the scale of the car.
+- The move, rotate and scale gizmo in the director view is twice as big, so arrows, rings and
+  handles are easier to grab.
+
+### Fixed
+- **Rotating an object with the gizmo** past 90° around the vertical axis no longer flips the
+  rotation fields to values like 180 / 80 / 180: the object keeps the angles it had (100°, 200°, …),
+  and the animation between two keyframes no longer tumbles around the other axes.
+
 ## [0.9.0] — 2026-11-26
 
 ### Added

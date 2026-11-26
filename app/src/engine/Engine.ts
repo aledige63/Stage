@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { CAMERA_SEL, colorCss, isCameraSel, MANNEQUIN_HEIGHT, objectHeight, store, setState, TARGET_SEL, type AppState, type CameraState, type ObjectKind, type StyleState } from '../store';
+import { CAMERA_SEL, colorCss, isCameraSel, MANNEQUIN_HEIGHT, objectHeight, store, setState, TARGET_SEL, type AppState, type CameraState, type ObjectKind, type StyleState, type Vec3 } from '../store';
 import {
   applyToCamera, aspectValue, cameraQuaternion, crane, distance, dolly, moveCameraTo, orbit, pan, pedestal, roll, rollCameraTo, rotateCameraTo, step, tilt,
   truck, zoom,
@@ -12,8 +12,9 @@ import { held, KEYMAP } from './input';
 import { samplePath } from './interpolation';
 import { handheldShake, type Shake } from './handheld';
 import { parseScene } from './blenderImport';
-import { advance, bindTimelineShortcuts, moveObject, pause } from '../timeline';
-import { currentPose, effectiveCamera, objectAt, sampleObjectPath } from './subjectMotion';
+import { continuousEuler } from './rotation';
+import { advance, bindTimelineShortcuts, moveObject, pause, setLock } from '../timeline';
+import { cameraAt, currentPose, effectiveCamera, followMode, lockOffsetFor, objectAt, sampleCameraPath, sampleObjectPath, toBaseCamera } from './subjectMotion';
 import { bindHistoryShortcuts } from '../history';
 
 const DEG = Math.PI / 180;
@@ -165,7 +166,8 @@ export class Engine {
     this.orbitControls.maxPolarAngle = Math.PI / 2 - 0.02;
 
     this.gizmo = new TransformControls(this.dirCam, els.dirCanvas);
-    this.gizmo.setSize(0.8);
+    // più grande del predefinito: frecce e anelli si afferrano anche nella vista regia piccola
+    this.gizmo.setSize(1.6);
     this.gizmoHelper = this.gizmo.getHelper();
     this.scene.add(this.gizmoHelper);
     this.gizmo.addEventListener('dragging-changed', e => {
@@ -269,7 +271,10 @@ export class Engine {
       this.syncObjects(s);
     }
     if (s.aspect !== prev.aspect) this.layout();
-    if (s.keyframes !== prev.keyframes || s.selectedKey !== prev.selectedKey) this.rebuildPath(s);
+    // con l'inseguimento il percorso dipende anche dall'oggetto seguito
+    const following = followMode(s) !== 'off' || followMode(prev) !== 'off';
+    if (s.keyframes !== prev.keyframes || s.selectedKey !== prev.selectedKey
+      || (following && (s.objects !== prev.objects || s.lock !== prev.lock || s.duration !== prev.duration))) this.rebuildPath(s);
     if (s.objects !== prev.objects || s.selectedObjKey !== prev.selectedObjKey) this.rebuildObjectPaths(s);
   }
 
@@ -316,7 +321,8 @@ export class Engine {
 
   /** Percorso della camera e posizioni dei keyframe, visibili in vista regia. */
   private rebuildPath(s: AppState) {
-    const pts = samplePath(s.keyframes, 200).map(p => new THREE.Vector3(...p));
+    const follows = followMode(s) !== 'off';
+    const pts = (follows ? (s.keyframes.length ? sampleCameraPath(s, 200) : []) : samplePath(s.keyframes, 200)).map(p => new THREE.Vector3(...p));
     this.pathLine.geometry.dispose();
     this.pathLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
 
@@ -331,7 +337,7 @@ export class Engine {
         new THREE.OctahedronGeometry(selected ? 0.09 : 0.06),
         new THREE.MeshBasicMaterial({ color: selected ? 0xffffff : 0xf0a050 }),
       );
-      m.position.set(...k.camera.pos);
+      m.position.set(...(follows ? cameraAt(s, k.time).pos : k.camera.pos));
       this.keyMarks.add(m);
     }
   }
@@ -418,11 +424,7 @@ export class Engine {
   /** Gizmo sulla camera (sposta o ruota sul proprio asse) o sul suo target (solo sposta). */
   private attachCameraGizmo(s: AppState) {
     const onTarget = s.selectedId === TARGET_SEL;
-    // con il target agganciato a un oggetto il punto mirato lo comanda l'oggetto
-    if (onTarget && s.lock.enabled) {
-      this.gizmo.detach();
-      return;
-    }
+    // con il target agganciato il gizmo sposta il punto di aggancio sull'oggetto
     this.syncCameraHandles(s);
     const handle = onTarget ? this.targetHandle : this.camHandle;
     if (this.gizmo.object !== handle) this.gizmo.attach(handle);
@@ -452,22 +454,30 @@ export class Engine {
       // anello blu (asse dell'obiettivo) = roll; gli altri cambiano solo la direzione, con
       // l'orizzonte che resta dov'era (come una testa panoramica)
       const rollOnly = s.lock.enabled || this.gizmo.axis === 'Z';
+      // il gizmo lavora sulla camera vista; si salva quella di base (inseguimento)
+      const seen = effectiveCamera(s);
       if (rollOnly) {
-        setState({ camera: { ...s.camera, roll: rollCameraTo(effectiveCamera(s), h.quaternion).roll } });
+        setState({ camera: { ...s.camera, roll: rollCameraTo(seen, h.quaternion).roll } });
       } else {
-        const turned = rotateCameraTo(s.camera, h.quaternion);
-        setState({ camera: { ...turned, roll: s.camera.roll } });
+        const turned = rotateCameraTo(seen, h.quaternion);
+        setState({ camera: toBaseCamera(s, { ...turned, roll: seen.roll }) });
       }
     } else {
-      setState({ camera: moveCameraTo(s.camera, [h.position.x, h.position.y, h.position.z]) });
-      h.position.set(...store.getState().camera.pos);
+      setState({ camera: toBaseCamera(s, moveCameraTo(effectiveCamera(s), [h.position.x, h.position.y, h.position.z])) });
+      h.position.set(...effectiveCamera(store.getState()).pos);
     }
   }
 
   private writeBackTarget() {
     const s = store.getState();
     const p = this.targetHandle.position;
-    setState({ camera: { ...s.camera, target: [p.x, p.y, p.z] } });
+    const point: [number, number, number] = [p.x, p.y, p.z];
+    if (s.lock.enabled) {
+      const offset = lockOffsetFor(s, point);
+      if (offset) setLock({ offset });
+      return;
+    }
+    setState({ camera: toBaseCamera(s, { ...effectiveCamera(s), target: point }) });
   }
 
   private writeBackSelected() {
@@ -481,9 +491,12 @@ export class Engine {
       moveObject(id, { pos, rot: [0, Math.atan2(f.x, f.z) / DEG, 0] });
       return;
     }
+    const s = store.getState();
+    const o = s.objects.find(x => x.id === id);
+    const prev = o ? currentPose(s, o).rot : [0, 0, 0] as Vec3;
     moveObject(id, {
       pos,
-      rot: [node.rotation.x / DEG, node.rotation.y / DEG, node.rotation.z / DEG],
+      rot: continuousEuler(node.quaternion, prev),
       scale: [node.scale.x, node.scale.y, node.scale.z],
     });
   }
@@ -605,7 +618,7 @@ export class Engine {
       [CAMERA_SEL, this.camBody.position.clone(), 16],
       [CAMERA_SEL, new THREE.Vector3(...c.pos), 16],
     ];
-    if (!s.lock.enabled) candidates.push([TARGET_SEL, new THREE.Vector3(...c.target), overObject ? 6 : 14]);
+    candidates.push([TARGET_SEL, new THREE.Vector3(...c.target), overObject ? 6 : 14]);
     let best: string | null = null;
     let bestD = Infinity;
     for (const [id, p, radius] of candidates) {

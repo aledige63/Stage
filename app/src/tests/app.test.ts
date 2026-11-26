@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { CAMERA_SEL, DEFAULT_CAMERA, DEFAULT_STYLE, MANNEQUIN_ID, setState, store, type Vec3 } from '../store';
-import { analyzeScene, CAMERA_NODE, cameraFromNode, fromBase64, SUBJECT_NODE, toBase64 } from '../engine/blenderImport';
+import { CAMERA_SEL, DEFAULT_CAMERA, DEFAULT_STYLE, MANNEQUIN_ID, objectSize, setState, store, type Vec3 } from '../store';
+import { analyzeScene, CAMERA_NODE, cameraFromNode, fromBase64, localSize, SUBJECT_NODE, toBase64 } from '../engine/blenderImport';
 import { applyToCamera, cameraQuaternion, moveCameraTo, rollCameraTo, rotateCameraTo } from '../engine/cameraOps';
 import { addObject } from '../store';
 import { applyPreset, clearKeyframes, duplicateKeyframe, duplicateObjectKey, moveObject, refreshKeyframe, refreshObjectKey, seek, setKeyframe, setLock, setObjectKey } from '../timeline';
-import { cameraAt, evaluatePose, objectAt } from '../engine/subjectMotion';
+import { cameraAt, effectiveCamera, evaluatePose, lockOffsetFor, objectAt } from '../engine/subjectMotion';
 import { COMPILER_LIMIT, generateCompilerPrompt, generatePrompt, generateRef2vaPrompt } from '../export/prompt';
 import { validate } from '../project';
 import { clearHistory, redo, undo } from '../history';
@@ -32,6 +32,23 @@ describe('scena da Blender', () => {
     m.name = name;
     return m;
   };
+
+  it('dimensioni: forme semplici dalla scala, oggetti importati dal loro ingombro', () => {
+    expect(objectSize({ ...mannequin, kind: 'cubo', scale: [2.37, 0.93, 3.88] })).toEqual([2.37, 0.93, 3.88]);
+    expect(objectSize({ ...mannequin, kind: 'pannello', scale: [1, 1.5, 1] })).toEqual([2, 3, 0.05]);
+    expect(objectSize(mannequin)).toBeNull();
+    // un'auto di Blender ruotata e scalata: l'ingombro è nei suoi assi, senza la scala
+    const car = new THREE.Group();
+    const body = mesh('Carrozzeria');
+    body.position.set(0, 0.9, 0);
+    car.add(body);
+    car.position.set(3, 0, -1);
+    car.rotation.y = Math.PI / 3;
+    car.scale.set(2, 1, 1);
+    new THREE.Group().add(car);
+    const base = localSize(car);
+    [0.5, 1.8, 0.3].forEach((v, i) => expect(base[i]).toBeCloseTo(v));
+  });
 
   it('codifica e decodifica il file senza perdite', () => {
     const bytes = Uint8Array.from({ length: 70000 }, (_, i) => i % 256);
@@ -487,7 +504,7 @@ describe('soggetto che entra in campo (test H3 dell\'utente)', () => {
     const p = generateCompilerPrompt(store.getState());
     expect(p).toMatch(/^Use the reference video as a combined guide for camera movement and the movement of the mapped character\./);
     expect(p).toContain("The red mannequin represents its assigned character's movement, position and orientation.");
-    expect(p).toContain('Render the assigned character, not the mannequin shape.');
+    expect(p).toContain('Render the assigned character, not the red mannequin shape.');
     expect(p).toContain('An 8-second continuous shot in horizontal 16:9 framing, with no cuts.');
     expect(p).toContain('Opening: a static eye-level view with a 50mm lens. The mapped character is initially outside the frame.');
     expect(p).toMatch(/At approximately 0\.\ds, the character begins entering the frame from the right\./);
@@ -512,7 +529,9 @@ describe('soggetto che entra in campo (test H3 dell\'utente)', () => {
     const p = generateCompilerPrompt(store.getState());
     expect(p).toContain('combined guide for camera movement and the movement of the mapped subjects');
     expect(p).toContain("The red mannequin and white box represent their assigned subjects' movement, position and orientation.");
-    expect(p).toContain('Render the assigned subjects, not the mannequin or box shapes.');
+    expect(p).toContain('Render the assigned subjects, not the red mannequin or white box shapes.');
+    // misure dell'auto: 3,88 m di lunghezza (z), 2,37 di larghezza (x), 0,93 di altezza
+    expect(p).toContain('come from separate references. The white box is about 3.9 m long, 2.4 m wide and 0.9 m tall.');
     expect(p).toContain('Exclude the floor grid and do not transfer');
     expect(p).not.toMatch(/simple 3D blocks|Auto/);
     expect(p).toMatch(/From 0\.0s to 4\.4s, the subject mapped to the white box follows the reference trajectory, approaching the camera/);
@@ -531,5 +550,107 @@ describe('soggetto che entra in campo (test H3 dell\'utente)', () => {
     const p = generateCompilerPrompt(store.getState());
     expect(p).toMatch(/combined guide for camera movement and the mapped character\. Follow its timing and evolving framing, and the character’s position and orientation\./);
     expect(p).not.toMatch(/Transfer the character/);
+  });
+});
+
+describe('inseguimento (fase 8b)', () => {
+  // il manichino cammina da 0 a 3 m verso la camera in 4 s; con turn si gira anche di 90°
+  const walk = (turn = 0) => {
+    seek(0);
+    setObjectKey(MANNEQUIN_ID);
+    seek(4);
+    moveObject(MANNEQUIN_ID, { pos: [0, 0, 3], rot: [0, turn, 0] });
+    setObjectKey(MANNEQUIN_ID);
+  };
+  const near = (a: Vec3, b: Vec3) => a.forEach((n, i) => expect(n).toBeCloseTo(b[i], 4));
+
+  it('in parallelo la camera trasla con l’oggetto, i keyframe restano nello spazio di base', () => {
+    walk();
+    seek(0);
+    setLock({ follow: 'parallel' });
+    const c = cameraAt(store.getState(), 4);
+    near(c.pos, [DEFAULT_CAMERA.pos[0], DEFAULT_CAMERA.pos[1], DEFAULT_CAMERA.pos[2] + 3]);
+    near(c.target, [DEFAULT_CAMERA.target[0], DEFAULT_CAMERA.target[1], DEFAULT_CAMERA.target[2] + 3]);
+    seek(4);
+    near(store.getState().camera.pos, DEFAULT_CAMERA.pos);
+    near(effectiveCamera(store.getState()).pos, c.pos);
+    setKeyframe();
+    near(store.getState().keyframes[0].camera.pos, DEFAULT_CAMERA.pos);
+  });
+
+  it('alle spalle la camera gira anche con l’oggetto', () => {
+    walk(90);
+    seek(0);
+    setLock({ follow: 'behind' });
+    const c = cameraAt(store.getState(), 4);
+    const d = new THREE.Vector3(...DEFAULT_CAMERA.pos).applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+    near(c.pos, [d.x, d.y, d.z + 3]);
+    // la distanza dall'oggetto resta quella di partenza
+    expect(new THREE.Vector3(...c.pos).distanceTo(new THREE.Vector3(0, 0, 3))).toBeCloseTo(new THREE.Vector3(...DEFAULT_CAMERA.pos).length(), 4);
+  });
+
+  it('attivarlo senza keyframe non fa saltare l’inquadratura', () => {
+    walk();
+    seek(2);
+    const before = effectiveCamera(store.getState());
+    setLock({ follow: 'parallel' });
+    near(effectiveCamera(store.getState()).pos, before.pos);
+  });
+
+  it('il punto di aggancio spostato in vista regia segue la rotazione dell’oggetto', () => {
+    walk(90);
+    seek(4);
+    setLock({ enabled: true });
+    // un metro alla destra dello schermo dopo la rotazione = davanti al manichino girato di 90°
+    const off = lockOffsetFor(store.getState(), [1, 1.5, 3])!;
+    near(off, [0, 1.5, 1]);
+  });
+
+  it('i prompt descrivono l’inseguimento invece di una camera ferma', () => {
+    walk();
+    seek(0);
+    setLock({ follow: 'parallel' });
+    const p = generatePrompt(store.getState());
+    expect(p).toMatch(/the camera travels with the subject, moving backward ahead of it, keeping the same distance\./);
+    expect(p).not.toMatch(/locked-off|holds still/);
+    const c = generateCompilerPrompt(store.getState());
+    expect(c).toMatch(/the camera travels with the character, moving backward ahead of it, keeping the same distance\./);
+    expect(c).toMatch(/the mapped character follows the reference trajectory/);
+    expect(c).not.toMatch(/Preserve its changing screen position|remains stationary for the whole shot/);
+  });
+
+  it('un avvicinamento durante l’inseguimento si descrive rispetto all’oggetto', () => {
+    walk();
+    seek(0);
+    setLock({ follow: 'behind' });
+    setKeyframe();
+    seek(4);
+    setState({ camera: { ...store.getState().camera, pos: [DEFAULT_CAMERA.pos[0] * 0.5, DEFAULT_CAMERA.pos[1], DEFAULT_CAMERA.pos[2] * 0.5] } });
+    setKeyframe();
+    expect(generatePrompt(store.getState())).toMatch(/From 0\.0s to 4\.0s, while travelling with the subject, the camera dollies in toward the subject/);
+  });
+});
+
+describe('rotazione dal gizmo', () => {
+  const quat = (axis: THREE.Vector3, deg: number) => new THREE.Quaternion().setFromAxisAngle(axis, deg * Math.PI / 180);
+  const Y = new THREE.Vector3(0, 1, 0);
+
+  it('oltre 90° attorno alla verticale resta su Y, senza ribaltare X e Z', async () => {
+    const { continuousEuler } = await import('../engine/rotation');
+    let rot: Vec3 = [0, 0, 0];
+    for (let deg = 10; deg <= 400; deg += 10) {
+      rot = continuousEuler(quat(Y, deg), rot);
+      expect(rot[0]).toBeCloseTo(0, 6);
+      expect(rot[1]).toBeCloseTo(deg, 6);
+      expect(rot[2]).toBeCloseTo(0, 6);
+    }
+  });
+
+  it('dà sempre lo stesso orientamento', async () => {
+    const { continuousEuler } = await import('../engine/rotation');
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.7, 2.4, -1.1));
+    const rot = continuousEuler(q, [30, 150, -60]);
+    const back = new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot.map(v => v * Math.PI / 180) as Vec3));
+    expect(Math.abs(back.dot(q))).toBeCloseTo(1, 6);
   });
 });

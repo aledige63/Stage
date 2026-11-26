@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { subjectObject, type AppState, type CameraState, type ObjectKey, type ObjectPose, type SceneObject, type SubjectPose, type Vec3 } from '../store';
+import { subjectObject, type AppState, type CameraState, type FollowMode, type ObjectKey, type ObjectPose, type SceneObject, type SubjectPose, type Vec3 } from '../store';
 import { EASE, evaluate } from './interpolation';
 
 // Movimento degli oggetti nel tempo (ognuno con la sua timeline) e camera che, se agganciata,
@@ -73,14 +73,70 @@ export function withLock(s: AppState, c: CameraState, pose: SubjectPose | null):
   return s.lock.enabled && pose ? { ...c, target: lockPoint(s, pose) } : c;
 }
 
-/** Camera al tempo t, con l'eventuale aggancio del target. */
+// Inseguimento. I keyframe e s.camera restano nello spazio "di base", dove l'oggetto seguito sta
+// fermo nella posa che ha a 0 s; la camera vista è la stessa spostata (e, alle spalle, ruotata)
+// come si è spostato lui. Orbite, carrelli e rotella valgono uguale nei due spazi.
+
+export const followMode = (s: AppState): FollowMode => (lockTarget(s) ? s.lock.follow ?? 'off' : 'off');
+
+interface Follow { from: Vec3; to: Vec3; turn: number }
+
+function followOf(s: AppState, now: SubjectPose | null): Follow | null {
+  const mode = followMode(s);
+  const o = lockTarget(s);
+  if (mode === 'off' || !o || !now) return null;
+  const start = toSubject(objectAt(o, 0));
+  return { from: start.pos, to: now.pos, turn: mode === 'behind' ? (now.yaw - start.yaw) * DEG : 0 };
+}
+
+function movePoint(p: Vec3, from: Vec3, to: Vec3, turn: number): Vec3 {
+  const d = new THREE.Vector3(p[0] - from[0], p[1] - from[1], p[2] - from[2]).applyAxisAngle(UP, turn);
+  return [to[0] + d.x, to[1] + d.y, to[2] + d.z];
+}
+
+function follow(s: AppState, c: CameraState, pose: SubjectPose | null, back = false): CameraState {
+  const f = followOf(s, pose);
+  if (!f) return c;
+  const [from, to, turn] = back ? [f.to, f.from, -f.turn] : [f.from, f.to, f.turn];
+  return { ...c, pos: movePoint(c.pos, from, to, turn), target: movePoint(c.target, from, to, turn) };
+}
+
+/** Camera al tempo t, con l'eventuale inseguimento e aggancio del target. */
 export function cameraAt(s: AppState, t: number): CameraState {
   const base = s.keyframes.length ? evaluate(s.keyframes, t) : s.camera;
-  return withLock(s, base, targetAt(s, t));
+  const pose = targetAt(s, t);
+  return withLock(s, follow(s, base, pose), pose);
 }
 
 /** Camera mostrata ora (segue anche un soggetto spostato a mano). */
-export const effectiveCamera = (s: AppState): CameraState => withLock(s, s.camera, currentTarget(s));
+export function effectiveCamera(s: AppState): CameraState {
+  const pose = currentTarget(s);
+  return withLock(s, follow(s, s.camera, pose), pose);
+}
+
+/** Una camera vista al tempo t riportata nello spazio dei keyframe. */
+export const toBaseAt = (s: AppState, c: CameraState, t: number): CameraState => follow(s, c, targetAt(s, t), true);
+
+/** Una camera vista ora (es. mossa con il gizmo) riportata nello spazio dei keyframe. */
+export const toBaseCamera = (s: AppState, c: CameraState): CameraState => follow(s, c, currentTarget(s), true);
+
+/** Camera di base al tempo t, con il punto agganciato vero (così gli archi girano attorno all'oggetto). */
+export const baseCameraAt = (s: AppState, t: number): CameraState => toBaseAt(s, cameraAt(s, t), t);
+
+/** Percorso della camera vista, per la vista regia. */
+export function sampleCameraPath(s: AppState, samples: number): Vec3[] {
+  const out: Vec3[] = [];
+  for (let i = 0; i <= samples; i++) out.push(cameraAt(s, (s.duration * i) / samples).pos);
+  return out;
+}
+
+/** Punto agganciato spostato a mano (in vista regia): nuovo offset nel riferimento dell'oggetto. */
+export function lockOffsetFor(s: AppState, p: Vec3): Vec3 | null {
+  const pose = currentTarget(s);
+  if (!pose) return null;
+  const d = new THREE.Vector3(p[0] - pose.pos[0], p[1] - pose.pos[1], p[2] - pose.pos[2]).applyAxisAngle(UP, -pose.yaw * DEG);
+  return [d.x, d.y, d.z];
+}
 
 /** Punti del percorso di un oggetto, per la vista regia. */
 export function sampleObjectPath(keys: ObjectKey[], samples: number): Vec3[] {

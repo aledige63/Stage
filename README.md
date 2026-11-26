@@ -34,7 +34,7 @@ and scale cues without leaking into the result.
   kept level). The aim point can be selected and moved on its own.
 - **Scene blocking**: mannequins, cubes, spheres, cylinders and panels you can add, move, rotate,
   scale, hide and color (gray, white, black, red, blue, yellow, green, orange). A scene can also have
-  no mannequin at all. Mannequins have their own height. Every object can be renamed.
+  no mannequin at all. Mannequins have their own height; the other objects show their size in meters. Every object can be renamed.
 - **Scenes from Blender**: import a GLB/glTF set as separate objects, in neutral gray or with its
   own colors, embedded in the project. See [Scenes from Blender](#scenes-from-blender).
 - **Undo / redo** for keyframes, objects, scene and style.
@@ -52,7 +52,10 @@ and scale cues without leaking into the result.
 - **Animated objects**: every object has its own keyframe track (position, rotation, scale, same
   curves as the camera). One object can be the **main subject**, used by quick framing, presets, the
   prompt. The camera target can optionally be locked to any object (head, chest or waist of a
-  mannequin, or any point).
+  mannequin, or any point, also moved with the gizmo in the director view).
+- **Follow shots**: the camera can travel with an object, keeping its distance: in parallel (tracking
+  alongside it) or behind it (also turning when it turns). Keyframes then set how the framing changes
+  relative to the object, and the prompt describes the follow shot.
 - **Subject in the guide video**: mannequin, cylinder, block (position, size and facing only) or
   none (floor and reference columns only).
 
@@ -120,7 +123,8 @@ Or start from a **Preset**.
 To animate an object, select it, press **Shift+Enter** (or the **●** button with its name), move the
 playhead, move the object and press it again. Each animated object gets its own track under the
 camera one. Optionally tick **Lock the target** in the Camera panel and pick an object (the main
-subject by default): the camera then stays aimed at the chosen point and follows it. The prompt names
+subject by default): the camera then stays aimed at the chosen point and follows it. In **Camera
+follows** choose *Parallel* or *Behind* to make the camera travel with that object. The prompt names
 the other objects by their name if you set one (type it in English, e.g. "the red car"), otherwise by
 color and shape ("the red cube moves 2.0 m to the right of the frame").
 
@@ -198,8 +202,8 @@ Every push to `main` is built and published to GitHub Pages by
 
 Planned next (see [PIANO.md](PIANO.md) and [CHANGELOG.md](CHANGELOG.md)):
 
-1. A moving subject with its own keyframes, and a camera target locked to any point on the subject.
-2. Spline (Bézier) handles on the camera path.
+1. Spline (Bézier) handles on the paths of the camera and of the objects.
+2. A walk cycle for the mannequin (articulated legs and arms).
 3. Still-image export, a toggleable shortcut legend, keyboard shortcuts for scene objects, a library
    of saved moves, a dolly-zoom preset.
 4. Up to three subjects with names, colors and ready-made poses (only if tests show it helps).

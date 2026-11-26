@@ -20,7 +20,7 @@ Versione attuale: **v0.6.0** (vedi [CHANGELOG.md](CHANGELOG.md)).
 | 5 | Fondamenta e interfaccia: annulla/ripeti, test, pannello destro, misure camera e soggetto | ✅ Completata (v0.6.0) |
 | 6 | Import di scene da Blender (GLB) | ✅ Completata (v0.7.0) |
 | 7 | Prompt per Ref2VA (accanto all'originale) | ✅ Completata (v0.8.0) |
-| 8 | Soggetto in movimento e target agganciato al soggetto | ✅ Prima parte completata (v0.9.0), resta la 8b |
+| 8 | Soggetto in movimento e target agganciato al soggetto | 🔄 8a completata (v0.9.0); 8b realizzata, manca il test in H3 |
 | 9 | Spline sui percorsi di camera e oggetti, interpolazione dal keyframe | ⏳ Da iniziare |
 | 10 | Strumenti: export immagini, legenda tasti, scorciatoie solidi, libreria movimenti | ⏳ Da iniziare |
 | 11 | Più personaggi e pose pronte (solo se i test della fase 8 lo giustificano) | ⏳ Condizionata |
@@ -228,10 +228,11 @@ Divisa in due parti (accordo con l'utente, 2026-11-19).
 - [x] Target della camera agganciabile a qualsiasi oggetto (di base il soggetto principale)
 
 **8b — inseguimento**
-- [ ] Camera che accompagna il soggetto mantenendo la distanza (carrello parallelo, inseguimento
+- [x] Camera che accompagna il soggetto mantenendo la distanza (carrello parallelo, inseguimento
       alle spalle), oltre al solo aggancio dello sguardo
-- [ ] Punto di aggancio spostabile con il gizmo in vista regia
-- [ ] Varianti per i test: manichino che scivola, cilindro/blocco al suo posto, semplice camminata ciclica
+- [x] Punto di aggancio spostabile con il gizmo in vista regia
+- [x] Varianti per i test: manichino che scivola, cilindro/blocco al suo posto (già disponibili)
+- [ ] Camminata ciclica (manichino articolato): rinviata, lavoro a parte (accordo con l'utente, 2026-11-26)
 - [ ] **Test H3**, es. manichino che va verso la camera mentre la camera gli va incontro:
       verificare che il personaggio non "scivoli" e che il movimento venga letto correttamente
 
@@ -457,3 +458,30 @@ Si fa solo se i test della fase 8 mostrano che posa e movimento del soggetto inf
 - **2026-11-26** — Test H3 dal prompt del Compiler (personaggio + auto associata al parallelepipedo,
   export_00003.mp4): risultato soddisfacente secondo l'utente. L'unico difetto notato era nel
   Compiler, non nel testo di Stage. Pubblicato come **v0.9.0**.
+- **2026-11-26** — Fase 8b (scelte dell'utente: entrambi i modi di inseguimento, camminata
+  rinviata). "La camera segue": in parallelo (trasla con l'oggetto) o alle spalle (trasla e gira).
+  I keyframe e la camera del pannello restano in uno spazio "di base" dove l'oggetto seguito sta
+  fermo nella posa di 0 s; la camera vista è la stessa spostata (e ruotata) come lui. Così orbite,
+  carrelli, rotella e tastiera funzionano senza modifiche; gizmo, campi numerici, inquadrature
+  rapide, preset e camera da Blender riportano la camera nello spazio di base. Senza keyframe,
+  attivare l'inseguimento non fa saltare l'inquadratura. Il percorso in vista regia è quello vero.
+  Punto di aggancio spostabile con il gizmo (selezionando il target in vista regia). Prompt:
+  "the camera travels with the subject, moving backward ahead of it / following behind it /
+  alongside it", tratti di camera descritti rispetto all'oggetto ("while travelling with the subject,
+  the camera dollies in"), percorso del soggetto seguito nella sua direzione ("moves 3.0 m
+  forward"); nel Compiler niente "Preserve its changing screen position" per la figura seguita.
+  71 test. Da fare: test H3 (manichino verso la camera mentre la camera gli va incontro, ecc.).
+- **2026-11-26** — Il Compiler ora accetta 10.000 caratteri nel campo guida (prima 2.500): nella
+  finestra di esportazione resta solo il conteggio dei caratteri, senza avviso; COMPILER_LIMIT
+  portato a 10.000 (serve solo a decidere se aggiungere la frase finale facoltativa).
+- **2026-11-26** — Prompt per il Compiler: "Render the assigned subjects, not the red mannequin or
+  blue box shapes": le forme da non riprodurre ora hanno il colore, come nella frase precedente.
+- **2026-11-26** — Dimensioni degli oggetti: nelle proprietà "Dimensioni: x × y × z m" (forme
+  semplici dalla scala, pannello 2×2×0,05; oggetti importati dal loro ingombro nei propri assi, misurato
+  alla lettura del file); nel prompt per il Compiler le misure delle forme mappate ("The white box is
+  about 3.9 m long, 2.4 m wide and 0.9 m tall", lunghezza = lato orizzontale maggiore). 72 test.
+- **2026-11-26** — Gizmo degli oggetti: ruotando oltre 90° attorno alla verticale gli angoli di
+  Eulero di three.js (|y| ≤ 90) diventavano 180/80/180, con campi illeggibili e capriole su X e Z
+  nell'interpolazione tra keyframe. Ora si sceglie la scomposizione più vicina agli angoli di prima
+  (`continuousEuler` in engine/rotation.ts). Gizmo portato da 0,8 a 1,6: le frecce erano troppo
+  piccole per afferrarle. 74 test.

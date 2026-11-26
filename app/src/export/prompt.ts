@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { applyToCamera } from '../engine/cameraOps';
 import { panDelta } from '../engine/interpolation';
-import { isMannequin, objectHeight, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type SceneObject } from '../store';
-import { cameraAt, lockTarget, objectAt, objectMoves, subjectAt } from '../engine/subjectMotion';
+import { isMannequin, objectHeight, objectSize, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type SceneObject } from '../store';
+import { baseCameraAt, cameraAt, followMode, lockTarget, objectAt, objectMoves, subjectAt, toBaseAt } from '../engine/subjectMotion';
 
 // Descrive in inglese il movimento della timeline, tratto per tratto, per accompagnare
 // il video guida in MiniMax H3. Tre versioni: quella originale, da usare così com'è; quella per il
@@ -297,18 +297,71 @@ function frameChanges(s: AppState, o: SceneObject, aspect: number) {
 /** Senza soggetto, orbite e avvicinamenti si misurano rispetto al punto mirato. */
 const aimed = (c: CameraState): Subject => ({ pos: v(c.target), facing: 0 });
 
+// ---------------------------------------------------------------------------
+// Inseguimento: la camera viaggia con un oggetto; i suoi tratti si descrivono rispetto a lui
+// ---------------------------------------------------------------------------
+
+/** Oggetto seguito dalla camera, se si vede e si muove davvero. */
+function followed(s: AppState): SceneObject | null {
+  const o = lockTarget(s);
+  return followMode(s) !== 'off' && o && !o.hidden && objectMoves(o) ? o : null;
+}
+
+/** Il soggetto nello spazio dei keyframe, dove l'oggetto seguito resta fermo nella posa di 0 s. */
+function relInfo(s: AppState, t: number, base: CameraState): Subject {
+  const info = subjectInfo(s, t);
+  if (!info) return aimed(base);
+  const p: [number, number, number] = [info.pos.x, info.pos.y, info.pos.z];
+  const back = toBaseAt(s, { pos: p, target: p, roll: 0, focal: 50 }, t).pos;
+  const o = lockTarget(s)!;
+  const turn = followMode(s) === 'behind' ? objectAt(o, t).rot[1] - objectAt(o, 0).rot[1] : 0;
+  return { pos: v(back), facing: info.facing - turn };
+}
+
+/** La frase dell'inseguimento e i tratti in cui la camera cambia inquadratura rispetto all'oggetto. */
+function followEvents(s: AppState, o: SceneObject, name: string, w: Wording) {
+  const out: { t: number; text: string }[] = [];
+  const c0 = cameraAt(s, 0);
+  const p0 = objectAt(o, 0);
+  const az = wrap(azimuth(c0, { pos: v(p0.pos), facing: p0.rot[1] }));
+  const abs = Math.abs(az);
+  const where = abs < 45 ? 'moving backward ahead of it' : abs > 135 ? 'following behind it' : `alongside it on its ${az > 0 ? 'left' : 'right'}`;
+  const keys = s.keyframes.map(k => ({ ...k, camera: baseCameraAt(s, k.time) }));
+  keys.slice(0, -1).forEach((k, i) => {
+    if (k.easing === 'hold') return;
+    const next = keys[i + 1];
+    const text = describeSegment(k, next, relInfo(s, k.time, k.camera), relInfo(s, next.time, next.camera), w);
+    if (text === 'the camera stays almost static') return;
+    out.push({ t: k.time, text: `From ${k.time.toFixed(1)}s to ${next.time.toFixed(1)}s, while travelling with ${name}, ${text}.` });
+  });
+  // la distanza resta la stessa solo se nessun tratto cambia l'inquadratura rispetto all'oggetto
+  const keep = out.length ? '' : ', keeping the same distance';
+  const turns = followMode(s) === 'behind' ? `${keep ? ' and' : ','} turning with it when it turns` : '';
+  out.unshift({ t: 0, text: `Throughout the shot, the camera travels with ${name}, ${where}${keep}${turns}.` });
+  return out;
+}
+
 /** Spostamento di un oggetto, descritto rispetto alla camera all'inizio del tratto. */
-function describeObjectSegment(s: AppState, name: string, a: ObjectKey, b: ObjectKey): string {
+function describeObjectSegment(s: AppState, name: string, a: ObjectKey, b: ObjectKey, tracked = false): string {
   if (a.easing === 'hold') return '';
-  const cam = cameraAt(s, a.time);
-  const fwd = v(cam.target).sub(v(cam.pos)).setY(0).normalize();
-  const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   const d = v(b.pos).sub(v(a.pos));
-  const along = d.dot(fwd);
-  const side = d.dot(right);
   const moves: string[] = [];
-  if (Math.abs(along) > 0.2) moves.push(`${Math.abs(along).toFixed(1)} m ${along < 0 ? 'toward' : 'away from'} the camera`);
-  if (Math.abs(side) > 0.2) moves.push(`${Math.abs(side).toFixed(1)} m to the ${side > 0 ? 'right' : 'left'} of the frame`);
+  if (tracked) {
+    // seguito dalla camera: rispetto a dove guarda l'oggetto (verso la camera non avrebbe senso)
+    const yaw = a.rot[1] / RAD;
+    const ahead = d.dot(new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)));
+    const left = d.dot(new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)));
+    if (Math.abs(ahead) > 0.2) moves.push(`${Math.abs(ahead).toFixed(1)} m ${ahead > 0 ? 'forward' : 'backward'}`);
+    if (Math.abs(left) > 0.2) moves.push(`${Math.abs(left).toFixed(1)} m to its ${left > 0 ? 'left' : 'right'}`);
+  } else {
+    const cam = cameraAt(s, a.time);
+    const fwd = v(cam.target).sub(v(cam.pos)).setY(0).normalize();
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    const along = d.dot(fwd);
+    const side = d.dot(right);
+    if (Math.abs(along) > 0.2) moves.push(`${Math.abs(along).toFixed(1)} m ${along < 0 ? 'toward' : 'away from'} the camera`);
+    if (Math.abs(side) > 0.2) moves.push(`${Math.abs(side).toFixed(1)} m to the ${side > 0 ? 'right' : 'left'} of the frame`);
+  }
   if (Math.abs(d.y) > 0.2) moves.push(`${Math.abs(d.y).toFixed(1)} m ${d.y > 0 ? 'up' : 'down'}`);
   // yaw crescente = l'oggetto si gira verso la sua sinistra
   const turn = b.rot[1] - a.rot[1];
@@ -360,7 +413,10 @@ function movementLines(s: AppState, wording: Wording): string[] {
   // il resto in ordine di tempo: a parità di tempo prima la camera, poi entrate/uscite, poi gli oggetti
   const events: { t: number; order: number; text: string }[] = [];
   const minGap = w.compact ? 0.3 : 0.05;
-  if (keys.length < 2) {
+  const fol = followed(s);
+  if (fol) {
+    for (const e of followEvents(s, fol, objectName(s, fol, w), w)) events.push({ t: e.t, order: 0, text: e.text });
+  } else if (keys.length < 2) {
     lines.push(targetMoving ? 'The camera body stays in place.' : 'Static locked-off camera, no movement.');
   } else {
     if (keys[0].time > minGap) events.push({ t: 0, order: 0, text: `From 0.0s to ${keys[0].time.toFixed(1)}s the camera holds still.` });
@@ -380,7 +436,7 @@ function movementLines(s: AppState, wording: Wording): string[] {
     const k = o.keys!;
     const name = objectName(s, o, w);
     for (let i = 0; i < k.length - 1; i++) {
-      const text = describeObjectSegment(s, name, k[i], k[i + 1]);
+      const text = describeObjectSegment(s, name, k[i], k[i + 1], o === fol);
       if (text) events.push({ t: k[i].time, order: 2 + rank, text: `From ${k[i].time.toFixed(1)}s to ${k[i + 1].time.toFixed(1)}s ${text}.` });
     }
   });
@@ -405,7 +461,8 @@ function movementLines(s: AppState, wording: Wording): string[] {
     const end = keys.length >= 2 ? keys[keys.length - 1] : { time: s.duration, camera: first };
     const t = Math.max(end.time, ...moving.map(o => o.keys![o.keys!.length - 1].time));
     const out = notInFrame(t) ? `; ${w.subject} is out of frame` : '';
-    if (keys.length >= 2 || out) lines.push(`Final frame: ${framing(end.camera, t, false)}${lens(end.camera)}${dutch(end.camera)}${out}.`);
+    const last = cameraAt(s, t);
+    if (keys.length >= 2 || out || fol) lines.push(`Final frame: ${framing(last, t, false)}${lens(last)}${dutch(last)}${out}.`);
   }
   const h = s.handheld;
   if (h.enabled && h.intensity > 0) {
@@ -473,7 +530,7 @@ function angleAdj(c: CameraState) {
 const GUIDE_SHAPE = { manichino: 'mannequin', cilindro: 'cylinder', blocco: 'block', nessuno: '' } as const;
 
 /** Spostamento di una figura senza metri: direzioni come si vedono nel video guida. */
-function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: boolean): string {
+function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: boolean, tracked = false): string {
   if (a.easing === 'hold') return '';
   const cam = cameraAt(s, a.time);
   const fwd = v(cam.target).sub(v(cam.pos)).setY(0).normalize();
@@ -488,6 +545,10 @@ function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: b
   const turn = b.rot[1] - a.rot[1];
   const turning = Math.abs(turn) > 10 ? `gradually turns approximately ${Math.round(Math.abs(turn))} degrees to its own ${turn > 0 ? 'left' : 'right'}` : '';
   const ease = a.easing === 'linear' ? '' : `, ${EASING_TEXT[a.easing]}`;
+  // seguita dalla camera: sullo schermo resta quasi ferma, conta il percorso nella scena
+  if (tracked && (path.length || turning)) {
+    return `${first ? 'follows' : 'continues along'} the reference trajectory${turning ? ` and ${turning}` : ''}${ease}`;
+  }
   // se la camera si muove per buona parte del tratto, direzione nella scena e spostamento sullo
   // schermo possono non coincidere: niente "da destra a sinistra", si rimanda al video guida
   if (path.length && cameraMovingShare(s, a.time, b.time) > 0.5) {
@@ -505,6 +566,9 @@ function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: b
 
 /** Quota del tratto [t0, t1] in cui la camera è in movimento (0..1). */
 function cameraMovingShare(s: AppState, t0: number, t1: number) {
+  // con l'inseguimento la camera si muove insieme all'oggetto seguito
+  const fol = followed(s);
+  if (fol && fol.keys!.some((k, i) => i < fol.keys!.length - 1 && k.easing !== 'hold' && k.time < t1 && fol.keys![i + 1].time > t0)) return 1;
   const k = s.keyframes;
   let moving = 0;
   for (let i = 0; i < k.length - 1; i++) {
@@ -537,7 +601,9 @@ export function generateCompilerPrompt(s: AppState): string {
   const short = (o: SceneObject) => (many && !(isMannequin(o) && onlyChar) ? `the ${noun(o)} of ${guideName(o)}` : `the ${noun(o)}`);
   const figureMoves = figures.filter(objectMoves);
   const keys = s.keyframes.map(k => ({ ...k, camera: cameraAt(s, k.time) }));
-  const camMoves = keys.length >= 2 && keys.slice(0, -1).some(k => k.easing !== 'hold');
+  const fol = followed(s);
+  const keyMoves = keys.length >= 2 && keys.slice(0, -1).some(k => k.easing !== 'hold');
+  const camMoves = !!fol || keyMoves;
   const first = keys[0]?.camera ?? cameraAt(s, 0);
   const lines: string[] = [];
   const mapped = many ? `mapped ${group}` : figures.length ? `mapped ${noun(figures[0])}` : '';
@@ -553,7 +619,7 @@ export function generateCompilerPrompt(s: AppState): string {
   }
 
   // associazione figura → soggetto, e cosa non va riprodotto
-  // (testo corto: il campo guida del Compiler accetta al massimo COMPILER_LIMIT caratteri)
+  // (testo compatto: il campo guida del Compiler accetta al massimo COMPILER_LIMIT caratteri)
   const blocks = s.objects.some(o => !o.hidden && !isMannequin(o) && !o.mapped);
   if (figures.length) {
     const what = figureMoves.length ? 'movement, position and orientation' : 'position and orientation';
@@ -563,8 +629,16 @@ export function generateCompilerPrompt(s: AppState): string {
     lines.push(many
       ? `${CAP(names)} represent their assigned ${group}' ${what}. Their ${look} and environment come from separate references.`
       : `${CAP(names)} represents its assigned ${noun(figures[0])}'s ${what}. Its ${look} and environment come from separate references.`);
-    // la forma senza colore: "mannequin", "box", oppure il nome dell'oggetto importato
-    const shapes = [...new Set(figures.map(o => (o.kind === 'importato' ? o.name : guideName(o).split(' ').slice(2).join(' '))))];
+    // la forma con il suo colore ("red mannequin", "blue box"), oppure il nome dell'oggetto importato
+    const shapes = [...new Set(figures.map(o => (o.kind === 'importato' ? o.name : guideName(o).replace(/^the /, ''))))];
+    // misure delle forme che stanno per un soggetto (un'auto...): danno a H3 la scala
+    const sizes = figures.filter(o => !isMannequin(o)).map(o => {
+      const d = objectSize(o, objectAt(o, 0).scale);
+      if (!d) return null;
+      const [long, wide] = d[0] >= d[2] ? [d[0], d[2]] : [d[2], d[0]];
+      return `${guideName(o)} is about ${long.toFixed(1)} m long, ${wide.toFixed(1)} m wide and ${d[1].toFixed(1)} m tall`;
+    }).filter((x): x is string => !!x);
+    if (sizes.length) lines[lines.length - 1] += ` ${sizes.map(x => CAP(x)).join('. ')}.`;
     lines.push(`Render the assigned ${many ? group : noun(figures[0])}, not the ${listOf(shapes, 'or')} ${shapes.length > 1 || many ? 'shapes' : 'shape'}.`);
   }
   const grid = s.style.subject === 'nessuno' ? 'the floor grid and reference columns' : 'the floor grid';
@@ -593,7 +667,8 @@ export function generateCompilerPrompt(s: AppState): string {
   };
 
   // inquadratura di partenza
-  const startStill = !camMoves || keys[0].time > 0.05 || keys[0].easing === 'hold';
+  const startStill = fol ? !(fol.keys![0].time < 0.05 && fol.keys![0].easing !== 'hold')
+    : !camMoves || keys[0].time > 0.05 || keys[0].easing === 'hold';
   const view = `${startStill ? 'a static' : 'an'} ${angleAdj(first)}${dutchText(first)} view with a ${lens(first)}`;
   const who = figures.map(o => looks(o, first, 0, charName(o))).filter((x): x is string => !!x);
   let open = `Opening: ${view}${who.length ? `: ${who.join('; ')}` : ''}.`;
@@ -605,10 +680,13 @@ export function generateCompilerPrompt(s: AppState): string {
   const events: { t: number; order: number; text: string }[] = [];
   const lastKey = (o: SceneObject) => o.keys![o.keys!.length - 1].time;
   const figureBusy = (t0: number, t1: number) => figureMoves.some(o => o.keys!.some((k, i) => i < o.keys!.length - 1 && k.easing !== 'hold' && k.time < t1 - 1e-3 && o.keys![i + 1].time > t0 + 1e-3));
-  const camEnd = camMoves ? keys[keys.length - 1].time : 0;
+  const camEnd = Math.max(keyMoves ? keys[keys.length - 1].time : 0, fol ? lastKey(fol) : 0);
   const figEnd = Math.max(0, ...figureMoves.map(lastKey));
   const movingWord = many ? `moving ${group}` : figures.length ? `moving ${noun(figures[0])}` : '';
-  if (!camMoves) {
+  if (fol) {
+    const w: Wording = { subject: figures.includes(fol) ? short(fol) : objectName(s, fol, ORIGINAL), compact: true };
+    for (const e of followEvents(s, fol, w.subject, w)) events.push({ t: e.t, order: 0, text: e.text });
+  } else if (!camMoves) {
     if (!s.lock.enabled || !figureMoves.length) events.push({ t: 0, order: 0, text: 'The camera remains stationary for the whole shot.' });
   } else {
     if (keys[0].time > 0.05) events.push({ t: 0, order: 0, text: `From 0.0s to ${fmt(keys[0].time)}s, the camera remains stationary.` });
@@ -633,7 +711,7 @@ export function generateCompilerPrompt(s: AppState): string {
     const k = o.keys!;
     let firstMove = true;
     for (let i = 0; i < k.length - 1; i++) {
-      const text = describeFigureSegment(s, k[i], k[i + 1], firstMove);
+      const text = describeFigureSegment(s, k[i], k[i + 1], firstMove, o === fol);
       if (!text) continue;
       events.push({ t: k[i].time, order: 2 + rank, text: `From ${fmt(k[i].time)}s to ${fmt(k[i + 1].time)}s, ${firstMove ? charName(o) : short(o)} ${text}.` });
       firstMove = false;
@@ -715,8 +793,8 @@ export function generateCompilerPrompt(s: AppState): string {
   return lines.join('\n');
 }
 
-/** Limite di caratteri del campo "Prompt guida" del Compiler MiniMax. */
-export const COMPILER_LIMIT = 2500;
+/** Limite di caratteri del campo "Prompt guida" del Compiler MiniMax (era 2.500, ora 10.000). */
+export const COMPILER_LIMIT = 10000;
 
 /** "a, b and c" */
 function listOf(items: string[], last: 'and' | 'or') {

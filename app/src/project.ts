@@ -95,7 +95,7 @@ function applyData(raw: SavedState) {
   setState({
     ...rest,
     blenderScene: d.blenderScene ?? null,
-    lock: { ...DEFAULT_LOCK, ...d.lock },
+    lock: { ...DEFAULT_LOCK, ...d.lock, follow: d.lock?.follow === 'parallel' || d.lock?.follow === 'behind' ? d.lock.follow : undefined },
     subjectId: d.subjectId !== undefined ? d.subjectId : objects.some(o => o.id === MANNEQUIN_ID) ? MANNEQUIN_ID : null,
     selectedObjKey: null,
     pendingPoses: {},

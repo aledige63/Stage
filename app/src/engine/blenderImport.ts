@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { setState, store, subjectHeight, subjectObject, type CameraState, type SceneObject, type Vec3 } from '../store';
+import { importedBaseSize, setState, store, subjectHeight, subjectObject, type CameraState, type SceneObject, type Vec3 } from '../store';
 import { FILM_GAUGE, FOCAL_MAX, FOCAL_MIN, MIN_HEIGHT } from './cameraOps';
 import { t } from '../i18n';
+import { toBaseCamera } from './subjectMotion';
 
 // Import di scene da Blender (GLB / glTF). Il file resta intero nel progetto; a ogni apertura
 // viene riletto e i suoi oggetti di primo livello diventano oggetti di Stage.
@@ -75,6 +76,26 @@ export function analyzeScene(root: THREE.Object3D): ParsedScene {
 
 const cache = new Map<string, Promise<ParsedScene>>();
 
+const importedId = (sceneId: string, source: number) => `blender-${sceneId.slice(0, 8)}-${source}`;
+
+/** Ingombro di un oggetto nei suoi assi, senza la sua scala (che in Stage è un campo a parte). */
+export function localSize(node: THREE.Object3D): Vec3 {
+  node.updateWorldMatrix(true, true);
+  const inv = new THREE.Matrix4().makeRotationFromQuaternion(node.getWorldQuaternion(new THREE.Quaternion()))
+    .setPosition(node.getWorldPosition(new THREE.Vector3())).invert();
+  const box = new THREE.Box3();
+  node.traverse(c => {
+    const m = c as THREE.Mesh;
+    if (!m.isMesh) return;
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    box.union(m.geometry.boundingBox!.clone().applyMatrix4(inv.clone().multiply(m.matrixWorld)));
+  });
+  const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
+  // la matrice tiene conto della scala del nodo: si torna alla scala 1
+  const sc = node.getWorldScale(new THREE.Vector3());
+  return [size.x / (Math.abs(sc.x) || 1), size.y / (Math.abs(sc.y) || 1), size.z / (Math.abs(sc.z) || 1)];
+}
+
 /** Legge il file una sola volta per ogni import: annulla/ripeti ritrovano gli stessi oggetti. */
 export function parseScene(id: string, glb: string): Promise<ParsedScene> {
   let parsed = cache.get(id);
@@ -82,7 +103,11 @@ export function parseScene(id: string, glb: string): Promise<ParsedScene> {
     const bytes = fromBase64(glb);
     parsed = new GLTFLoader()
       .parseAsync(bytes.buffer as ArrayBuffer, '')
-      .then(gltf => analyzeScene(gltf.scene));
+      .then(gltf => analyzeScene(gltf.scene))
+      .then(p => {
+        p.roots.forEach((node, source) => importedBaseSize.set(importedId(id, source), localSize(node)));
+        return p;
+      });
     parsed.catch(() => cache.delete(id));
     cache.set(id, parsed);
   }
@@ -144,7 +169,7 @@ export async function importBlenderFile(file: File): Promise<ImportResult> {
   const first = !s.blenderScene;
   const hidden = new Set(s.objects.filter(o => o.kind === 'importato' && o.hidden).map(o => o.name));
   const imported: SceneObject[] = parsed.roots.map((node, source) => ({
-    id: `blender-${id.slice(0, 8)}-${source}`,
+    id: importedId(id, source),
     kind: 'importato',
     name: node.name || `Blender ${source + 1}`,
     pos: [node.position.x, node.position.y, node.position.z],
@@ -175,7 +200,7 @@ export async function importBlenderFile(file: File): Promise<ImportResult> {
     objects: [...kept, ...imported],
     selectedId: null,
     ...(applyCamera ? {
-      camera: cameraFromNode(parsed.camera!, [look[0], look[1] + subjectHeight(s) * 0.6, look[2]]),
+      camera: toBaseCamera(s, cameraFromNode(parsed.camera!, [look[0], look[1] + subjectHeight(s) * 0.6, look[2]])),
       dirty: false,
     } : {}),
   });

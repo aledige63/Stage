@@ -4,7 +4,7 @@ import {
   type AppState, type CameraState, type Easing, type Keyframe, type ObjectKey, type ObjectPose, type PathMode, type SceneObject, type TargetLock, type Vec3,
 } from './store';
 import { panDelta } from './engine/interpolation';
-import { cameraAt, currentPose, effectiveCamera, subjectAt } from './engine/subjectMotion';
+import { baseCameraAt, currentPose, effectiveCamera, subjectAt, toBaseAt, toBaseCamera } from './engine/subjectMotion';
 import { pan } from './engine/cameraOps';
 
 export const DURATION_MIN = 2;
@@ -56,7 +56,7 @@ export function seek(t: number, opts: { snap?: boolean } = {}) {
   let time = THREE.MathUtils.clamp(t, 0, s.duration);
   if (opts.snap !== false) time = snap(time, s.fps);
   if (s.keyframes.length || s.lock.enabled || s.objects.some(o => o.keys?.length)) {
-    setFromTimeline({ time, camera: cameraAt({ ...s, time }, time), pendingPoses: NO_POSES, dirty: false });
+    setFromTimeline({ time, camera: baseCameraAt({ ...s, time }, time), pendingPoses: NO_POSES, dirty: false });
   } else {
     setState({ time, pendingPoses: NO_POSES });
   }
@@ -111,8 +111,9 @@ export function setKeyframe() {
   const time = snap(s.time, s.fps);
   const eps = 0.5 / s.fps;
   const existing = s.keyframes.find(k => Math.abs(k.time - time) < eps);
-  // con l'aggancio si salva il punto mirato vero, così gli archi girano attorno al soggetto
-  const camera = effectiveCamera(s);
+  // con l'aggancio si salva il punto mirato vero, così gli archi girano attorno al soggetto;
+  // con l'inseguimento si salva la camera rispetto all'oggetto seguito
+  const camera = toBaseCamera(s, effectiveCamera(s));
   if (existing) {
     setFromTimeline({
       keyframes: s.keyframes.map(k => (k === existing ? { ...k, camera } : k)),
@@ -139,7 +140,7 @@ export function setKeyframe() {
 export function refreshKeyframe(id: string) {
   const s = store.getState();
   if (!s.keyframes.some(k => k.id === id)) return;
-  const camera = effectiveCamera(s);
+  const camera = toBaseCamera(s, effectiveCamera(s));
   setFromTimeline({ keyframes: s.keyframes.map(k => (k.id === id ? { ...k, camera } : k)), selectedKey: id, selectedObjKey: null, dirty: false });
   seek(s.keyframes.find(k => k.id === id)!.time);
 }
@@ -298,7 +299,13 @@ export function keyOwner(s: AppState, keyId: string | null) {
 }
 
 export function setLock(patch: Partial<TargetLock>) {
+  const before = store.getState();
+  const seen = effectiveCamera(before);
   setState(s => ({ lock: { ...s.lock, ...patch } }));
+  // senza keyframe, attivare o cambiare l'inseguimento non deve far saltare l'inquadratura
+  if (!before.keyframes.length && (patch.follow !== undefined || patch.targetId !== undefined)) {
+    setFromTimeline({ camera: toBaseCamera(store.getState(), seen) });
+  }
   seek(store.getState().time);
 }
 
@@ -436,8 +443,8 @@ export function applyPreset(id: PresetId) {
   const p = PRESET_SHOTS[id];
   const k = subjectScale(s);
   const keyframes: Keyframe[] = [
-    { id: newKeyId(), time: 0, camera: shotCamera(start.pos, start.yaw, p.from, k), easing: p.easing, path: p.path },
-    { id: newKeyId(), time: s.duration, camera: shotCamera(end.pos, start.yaw, p.to, k), easing: p.easing, path: p.path },
+    { id: newKeyId(), time: 0, camera: toBaseAt(s, shotCamera(start.pos, start.yaw, p.from, k), 0), easing: p.easing, path: p.path },
+    { id: newKeyId(), time: s.duration, camera: toBaseAt(s, shotCamera(end.pos, start.yaw, p.to, k), s.duration), easing: p.easing, path: p.path },
   ];
   setState({ keyframes, selectedKey: null, playing: false });
   seek(0);

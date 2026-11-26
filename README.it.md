@@ -35,7 +35,7 @@ risultato.
   con l'orizzonte che resta dritto). Anche il punto mirato si può selezionare e spostare da solo.
 - **Scena**: manichini, cubi, sfere, cilindri e pannelli da aggiungere, spostare, ruotare, scalare,
   nascondere e colorare (grigio, bianco, nero, rosso, blu, giallo, verde, arancio). La scena può anche
-  non avere manichini. Ogni manichino ha la sua altezza. Ogni oggetto si può rinominare.
+  non avere manichini. Ogni manichino ha la sua altezza, gli altri oggetti mostrano le loro dimensioni in metri. Ogni oggetto si può rinominare.
 - **Scene da Blender**: importa un set GLB/glTF come oggetti separati, in grigio neutro o con i suoi
   colori, incorporato nel progetto. Vedi [Scene da Blender](#scene-da-blender).
 - **Annulla / ripeti** per keyframe, oggetti, scena e stile.
@@ -53,7 +53,11 @@ risultato.
 - **Oggetti animati**: ogni oggetto ha la sua traccia di keyframe (posizione, rotazione, scala, stesse
   curve della camera). Un oggetto può essere il **soggetto principale**, usato da inquadrature
   rapide, preset e prompt. Il target della camera si può agganciare, a scelta, a qualsiasi oggetto
-  (testa, petto o vita di un manichino, oppure un punto qualsiasi).
+  (testa, petto o vita di un manichino, oppure un punto qualsiasi, spostabile anche con il gizmo in
+  vista regia).
+- **Inseguimento**: la camera può viaggiare con un oggetto mantenendo la distanza, in parallelo
+  (carrello accanto a lui) o alle spalle (gira anche quando lui si volta). I keyframe dicono allora
+  come cambia l'inquadratura rispetto all'oggetto, e il prompt descrive l'inseguimento.
 - **Soggetto nel video guida**: manichino, cilindro, blocco (solo posizione, ingombro e direzione) o
   nessuno (solo pavimento e colonne di riferimento).
 
@@ -121,7 +125,8 @@ Oppure parti da un **Preset**.
 Per animare un oggetto, selezionalo, premi **Shift+Invio** (o il pulsante **●** con il suo nome), sposta
 la testina, sposta l'oggetto e premi di nuovo. Ogni oggetto animato ha la sua traccia sotto quella
 della camera. Se vuoi, nel pannello Camera spunta **Aggancia il target** e scegli l'oggetto (di base il
-soggetto principale): la camera resta puntata sul punto scelto e lo segue. Il prompt nomina gli altri
+soggetto principale): la camera resta puntata sul punto scelto e lo segue. In **La camera segue**
+scegli *In parallelo* o *Alle spalle* perché la camera viaggi con quell'oggetto. Il prompt nomina gli altri
 oggetti con il nome che gli dai (scrivilo in inglese, es. "the red car"), altrimenti per colore e
 forma ("the red cube moves 2.0 m to the right of the frame").
 
@@ -199,9 +204,8 @@ Ogni push su `main` viene compilato e pubblicato su GitHub Pages da
 
 In programma (vedi [PIANO.md](PIANO.md) e [CHANGELOG.md](CHANGELOG.md)):
 
-1. Soggetto in movimento con keyframe propri, e target della camera agganciato a qualsiasi punto
-   del soggetto.
-2. Maniglie spline (Bézier) sul percorso della camera.
+1. Maniglie spline (Bézier) sui percorsi della camera e degli oggetti.
+2. Camminata ciclica del manichino (gambe e braccia articolate).
 3. Export di immagini, legenda dei tasti a scomparsa, scorciatoie per gli oggetti della scena,
    libreria dei movimenti, preset dolly zoom.
 4. Fino a tre soggetti con nomi, colori e pose pronte (solo se i test ne mostrano l'utilità).

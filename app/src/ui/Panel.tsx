@@ -1,14 +1,14 @@
 import { useRef, useState, type ReactNode } from 'react';
 import {
-  addObject, CAMERA_SEL, COLOR_HEX, COLOR_IDS, colorCss, DEFAULT_CAMERA, isMannequin, MANNEQUIN_HEIGHT, objectHeight, removeObject, setCamera,
+  addObject, CAMERA_SEL, COLOR_HEX, COLOR_IDS, colorCss, DEFAULT_CAMERA, isMannequin, MANNEQUIN_HEIGHT, objectHeight, objectSize, removeObject, setCamera,
   setState, setStyle, store, subjectObject, subjectScale, SUBJECT_HEIGHT_MAX, SUBJECT_HEIGHT_MIN, TARGET_SEL, updateObject, useApp,
-  type AddableKind, type BlenderScene, type ObjectPose, type SceneObject, type SubjectMode, type Vec3,
+  type AddableKind, type BlenderScene, type FollowMode, type ObjectPose, type SceneObject, type SubjectMode, type Vec3,
 } from '../store';
 import {
   distance, FOCAL_MAX, FOCAL_MIN, frame, MIN_HEIGHT, moveCameraTo, pitchDegrees, ROLL_MAX, setHeight, type Action, type Framing,
 } from '../engine/cameraOps';
 import { press, release } from '../engine/input';
-import { currentPose, currentSubject, effectiveCamera, lockTarget } from '../engine/subjectMotion';
+import { currentPose, currentSubject, effectiveCamera, lockTarget, toBaseCamera } from '../engine/subjectMotion';
 import { moveObject, setLock } from '../timeline';
 import { importBlenderFile, removeBlenderScene } from '../engine/blenderImport';
 import { objectLabel, useT, type TKey } from '../i18n';
@@ -113,7 +113,7 @@ function CameraSection() {
   const applyFraming = (kind: Framing) => {
     const s = store.getState();
     // senza soggetto si inquadra il centro della scena
-    setState({ camera: frame(s.camera, currentSubject(s)?.pos ?? [0, 0, 0], kind, s.aspect, subjectScale(s)) });
+    setState({ camera: toBaseCamera(s, frame(effectiveCamera(s), currentSubject(s)?.pos ?? [0, 0, 0], kind, s.aspect, subjectScale(s))) });
   };
 
   return (
@@ -126,7 +126,8 @@ function CameraSection() {
           <input type="number" step={0.05} min={MIN_HEIGHT} value={Number(camera.pos[1].toFixed(2))} aria-label={t('cam.heightField')}
             onChange={e => {
               const y = Number(e.target.value);
-              if (Number.isFinite(y)) setState({ camera: setHeight(store.getState().camera, Math.max(MIN_HEIGHT, y)) });
+              const s = store.getState();
+              if (Number.isFinite(y)) setState({ camera: toBaseCamera(s, setHeight(effectiveCamera(s), Math.max(MIN_HEIGHT, y))) });
             }} />
           <b>m</b>
         </div>
@@ -189,6 +190,7 @@ function LockControls() {
   const objects = useApp(s => s.objects);
   const subject = useApp(subjectObject);
   const target = useApp(lockTarget);
+  const follow = lock.follow ?? 'off';
   const t = useT();
   const height = target ? objectHeight(target) : MANNEQUIN_HEIGHT;
   // manichino: parti del corpo; altri oggetti: il loro centro
@@ -207,7 +209,15 @@ function LockControls() {
         <input type="checkbox" checked={lock.enabled && !!target} disabled={!target && !objects.length} onChange={e => setLock({ enabled: e.target.checked })} />
         {t('lock.enable')}
       </label>
-      {lock.enabled && (
+      <label className="field">
+        <span>{t('follow.label')}</span>
+        <select value={follow} disabled={!objects.length} onChange={e => setLock({ follow: e.target.value === 'off' ? undefined : e.target.value as FollowMode })}>
+          <option value="off">{t('follow.off')}</option>
+          <option value="parallel">{t('follow.parallel')}</option>
+          <option value="behind">{t('follow.behind')}</option>
+        </select>
+      </label>
+      {(lock.enabled || follow !== 'off') && (
         <label className="field">
           <span>{t('lock.target')}</span>
           <select value={lock.targetId ?? ''} onChange={e => chooseTarget(e.target.value)}>
@@ -216,7 +226,7 @@ function LockControls() {
           </select>
         </label>
       )}
-      {lock.enabled && !target && <p className="note">{t('lock.noSubject')}</p>}
+      {(lock.enabled || follow !== 'off') && !target && <p className="note">{t('lock.noSubject')}</p>}
       {lock.enabled && target && (
         <>
           <div className="seg small">
@@ -230,6 +240,7 @@ function LockControls() {
         </>
       )}
       <p className="note">{t('lock.note')}</p>
+      {follow !== 'off' && <p className="note">{t('follow.note')}</p>}
     </>
   );
 }
@@ -264,6 +275,9 @@ function ObjectEditor({ obj }: { obj: SceneObject }) {
   const modes: ['translate' | 'rotate' | 'scale', string][] = [['translate', t('gizmo.translate')], ['rotate', t('gizmo.rotate')]];
   if (!mann) modes.push(['scale', t('gizmo.scale')]);
   const move = (p: Partial<ObjectPose>) => moveObject(obj.id, p);
+  const lang = useApp(s => s.lang);
+  const size = objectSize(obj, pose.scale);
+  const m = (n: number) => n.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   return (
     <div className="editor">
@@ -292,7 +306,10 @@ function ObjectEditor({ obj }: { obj: SceneObject }) {
             onChange={h => updateObject(obj.id, { height: Math.min(SUBJECT_HEIGHT_MAX, Math.max(SUBJECT_HEIGHT_MIN, h)) })} />
         </div>
       ) : (
-        <Vec3Fields label={t('obj.scale')} value={pose.scale} step={0.1} onChange={scale => move({ scale: scale.map(v => Math.max(0.05, v)) as Vec3 })} />
+        <>
+          <Vec3Fields label={t('obj.scale')} value={pose.scale} step={0.1} onChange={scale => move({ scale: scale.map(v => Math.max(0.05, v)) as Vec3 })} />
+          {size && <p className="note">{t('obj.size', { x: m(size[0]), y: m(size[1]), z: m(size[2]) })}</p>}
+        </>
       )}
       <h3>{t('obj.color')}</h3>
       <div className="swatches">
@@ -322,11 +339,22 @@ function ObjectEditor({ obj }: { obj: SceneObject }) {
 function CameraSelEditor({ onTarget }: { onTarget: boolean }) {
   const gizmo = useApp(s => s.gizmo);
   const locked = useApp(s => s.lock.enabled);
+  const offset = useApp(s => s.lock.offset);
   const camJson = useApp(s => JSON.stringify(effectiveCamera(s)));
   const t = useT();
   const cam = JSON.parse(camJson) as ReturnType<typeof effectiveCamera>;
-  const set = (patch: Partial<typeof cam>) => setState({ camera: { ...store.getState().camera, ...patch } });
-  if (onTarget && locked) return <div className="editor"><p className="note">{t('camsel.targetLocked')}</p></div>;
+  const set = (patch: Partial<typeof cam>) => {
+    const s = store.getState();
+    setState({ camera: toBaseCamera(s, { ...effectiveCamera(s), ...patch }) });
+  };
+  if (onTarget && locked) {
+    return (
+      <div className="editor">
+        <p className="note">{t('camsel.lockPointHint')}</p>
+        <Vec3Fields label={t('lock.point')} value={offset} step={0.05} onChange={o => setLock({ offset: o })} />
+      </div>
+    );
+  }
   return (
     <div className="editor">
       {!onTarget && (
@@ -335,7 +363,7 @@ function CameraSelEditor({ onTarget }: { onTarget: boolean }) {
       )}
       <p className="note">{t(onTarget ? 'camsel.targetHint' : locked ? 'camsel.lockedHint' : 'camsel.cameraHint')}</p>
       <Vec3Fields label={t('camsel.position')} value={cam.pos} step={0.1}
-        onChange={pos => setState({ camera: moveCameraTo(store.getState().camera, pos) })} />
+        onChange={pos => { const s = store.getState(); setState({ camera: toBaseCamera(s, moveCameraTo(effectiveCamera(s), pos)) }); }} />
       {!locked && <Vec3Fields label={t('camsel.target')} value={cam.target} step={0.1} onChange={target => set({ target })} />}
       <p className="note">{t('camsel.keyHint')}</p>
     </div>

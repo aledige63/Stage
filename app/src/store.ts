@@ -143,6 +143,12 @@ export interface SubjectPose {
   yaw: number;
 }
 
+/**
+ * Inseguimento: la camera si sposta insieme all'oggetto agganciato. Parallelo: trasla con lui
+ * (carrello parallelo). Alle spalle: gira anche con lui quando si volta.
+ */
+export type FollowMode = 'off' | 'parallel' | 'behind';
+
 /** Target della camera agganciato a un punto di un oggetto (facoltativo). */
 export interface TargetLock {
   enabled: boolean;
@@ -150,6 +156,8 @@ export interface TargetLock {
   targetId?: string | null;
   /** metri, nel riferimento dell'oggetto: X alla sua sinistra, Y in alto, Z davanti */
   offset: Vec3;
+  /** la camera segue l'oggetto (assente = no); funziona anche senza agganciare lo sguardo */
+  follow?: FollowMode;
 }
 
 export interface AppState {
@@ -212,6 +220,16 @@ export function objectHeight(o: SceneObject) {
   if (o.kind === 'manichino') return o.height ?? MANNEQUIN_HEIGHT;
   if (o.kind === 'importato') return MANNEQUIN_HEIGHT;
   return BASE_HEIGHT[o.kind] * Math.abs(o.scale[1]);
+}
+
+/** Ingombro degli oggetti importati a scala 1 (asse x, y, z), per id; lo riempie la lettura del file. */
+export const importedBaseSize = new Map<string, Vec3>();
+const BASE_SIZE: Record<PrimitiveKind, Vec3> = { cubo: [1, 1, 1], sfera: [1, 1, 1], cilindro: [1, 1, 1], pannello: [2, 2, 0.05] };
+
+/** Dimensioni in metri lungo gli assi dell'oggetto (x, y, z); null per i manichini o se non note. */
+export function objectSize(o: SceneObject, scale: Vec3 = o.scale): Vec3 | null {
+  const base = o.kind === 'manichino' ? null : o.kind === 'importato' ? importedBaseSize.get(o.id) : BASE_SIZE[o.kind];
+  return base ? [base[0] * Math.abs(scale[0]), base[1] * Math.abs(scale[1]), base[2] * Math.abs(scale[2])] : null;
 }
 
 export const subjectObject = (s: AppState): SceneObject | null =>
