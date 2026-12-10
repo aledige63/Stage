@@ -1,16 +1,18 @@
 import { useRef, useState, type ReactNode } from 'react';
 import {
   addObject, CAMERA_SEL, COLOR_HEX, COLOR_IDS, colorCss, DEFAULT_CAMERA, isMannequin, MANNEQUIN_HEIGHT, objectHeight, objectSize, removeObject, setCamera,
-  setState, setStyle, store, subjectObject, subjectScale, SUBJECT_HEIGHT_MAX, SUBJECT_HEIGHT_MIN, TARGET_SEL, updateObject, useApp,
+  setState, setStyle, store, subjectObject, SUBJECT_HEIGHT_MAX, SUBJECT_HEIGHT_MIN, TARGET_SEL, updateObject, useApp,
   type AddableKind, type BlenderScene, type FollowMode, type ObjectPose, type SceneObject, type SubjectMode, type Vec3,
+  type ObjectRole,
 } from '../store';
 import {
   distance, FOCAL_MAX, FOCAL_MIN, frame, MIN_HEIGHT, moveCameraTo, pitchDegrees, ROLL_MAX, setHeight, type Action, type Framing,
 } from '../engine/cameraOps';
 import { press, release } from '../engine/input';
-import { currentPose, currentSubject, effectiveCamera, lockTarget, toBaseCamera } from '../engine/subjectMotion';
+import { currentPose, currentSubject, effectiveCamera, lockTarget, posedSubjectScale, toBaseCamera } from '../engine/subjectMotion';
 import { moveObject, setLock } from '../timeline';
 import { NumInput } from './NumInput';
+import { cleanPose, mirrorPose, POSE_GROUPS, POSE_JOINTS, POSE_PRESET_IDS, POSE_PRESETS, poseValue, type MannequinPose, type PoseGroup, type PoseKey, type PosePresetId } from '../engine/pose';
 import { importBlenderFile, removeBlenderScene } from '../engine/blenderImport';
 import { objectLabel, useT, type TKey } from '../i18n';
 
@@ -128,20 +130,22 @@ function CameraSection() {
   const camera = useApp(s => s.camera);
   const speed = useApp(s => s.speed);
   const t = useT();
-  const pitch = pitchDegrees(camera);
+  // distanza e inclinazione della camera vista: con il target agganciato contano dal punto agganciato
+  const seenDistance = useApp(s => distance(effectiveCamera(s)));
+  const pitch = useApp(s => pitchDegrees(effectiveCamera(s)));
   const look = pitch < -1 ? t('cam.lookDown') : pitch > 1 ? t('cam.lookUp') : t('cam.level');
 
   const applyFraming = (kind: Framing) => {
     const s = store.getState();
     // senza soggetto si inquadra il centro della scena
-    setState({ camera: toBaseCamera(s, frame(effectiveCamera(s), currentSubject(s)?.pos ?? [0, 0, 0], kind, s.aspect, subjectScale(s))) });
+    setState({ camera: toBaseCamera(s, frame(effectiveCamera(s), currentSubject(s)?.pos ?? [0, 0, 0], kind, s.aspect, posedSubjectScale(s))) });
   };
 
   return (
     <Section id="camera" title={t('cam.title')}>
       <div className="readout">
         <div><span>{t('cam.focalShort')}</span><b>{camera.focal.toFixed(0)} mm</b></div>
-        <div><span>{t('cam.distance')}</span><b>{distance(camera).toFixed(2)} m</b></div>
+        <div><span>{t('cam.distance')}</span><b>{seenDistance.toFixed(2)} m</b></div>
         <div className="editable" title={t('cam.heightField')}>
           <span>{t('cam.height')}</span>
           <NumInput step={0.05} min={MIN_HEIGHT} digits={2} value={camera.pos[1]} aria-label={t('cam.heightField')}
@@ -309,11 +313,10 @@ function ObjectEditor({ obj }: { obj: SceneObject }) {
       <p className="note">{t('obj.nameHint')}</p>
       {!mann && (
         <>
-          <label className="check">
-            <input type="checkbox" checked={!!obj.mapped} onChange={e => updateObject(obj.id, { mapped: e.target.checked || undefined })} />
-            {t('obj.mapped')}
-          </label>
-          <p className="note">{t('obj.mappedHint')}</p>
+          <span className="field-label">{t('obj.role')}</span>
+          <Seg value={obj.role ?? 'prop'} options={ROLES.map(r => [r, t(`obj.role.${r}`)] as [ObjectRole, string])}
+            onChange={r => updateObject(obj.id, { role: r === 'prop' ? undefined : r })} />
+          <p className="note">{t(`obj.roleHint.${obj.role ?? 'prop'}`)}</p>
         </>
       )}
       <Seg value={mann && gizmo === 'scale' ? 'translate' : gizmo} options={modes} onChange={g => setState({ gizmo: g })} />
@@ -331,6 +334,7 @@ function ObjectEditor({ obj }: { obj: SceneObject }) {
           {size && <p className="note">{t('obj.size', { x: m(size[0]), y: m(size[1]), z: m(size[2]) })}</p>}
         </>
       )}
+      {mann && <PoseEditor id={obj.id} />}
       <h3>{t('obj.color')}</h3>
       <div className="swatches">
         {COLOR_IDS.map(c => (
@@ -351,6 +355,68 @@ function ObjectEditor({ obj }: { obj: SceneObject }) {
       </label>
       <p className="note">{t(obj.keys?.length ? 'obj.animated' : 'obj.animateHint')}</p>
       <button className="wide danger" onClick={() => removeObject(obj.id)}>{t('obj.delete')}</button>
+    </div>
+  );
+}
+
+/** Etichetta di un'articolazione: braccia e gambe hanno le stesse voci a destra e a sinistra. */
+const jointLabel = (key: PoseKey): TKey =>
+  `pose.${/^[lr](Arm|Leg|Elbow|Knee)/.test(key) ? key[1].toLowerCase() + key.slice(2) : key}` as TKey;
+
+/** Cursori della posa del manichino, a gruppi richiudibili. */
+function PoseEditor({ id }: { id: string }) {
+  const t = useT();
+  const poseJson = useApp(s => JSON.stringify(s.objects.find(o => o.id === id)?.pose ?? {}));
+  const pose = JSON.parse(poseJson) as MannequinPose;
+  const [open, setOpen] = useState<PoseGroup | null>(null);
+  const set = (next: MannequinPose | undefined) => updateObject(id, { pose: cleanPose(next) });
+  const setJoint = (key: PoseKey, v: number) => set({ ...pose, [key]: v });
+  const changed = (g: PoseGroup) => POSE_JOINTS.some(j => j.group === g && poseValue(pose, j.key) !== 0);
+  const preset = POSE_PRESET_IDS.find(p => JSON.stringify(cleanPose(POSE_PRESETS[p]) ?? {}) === poseJson) ?? '';
+  const y = useApp(s => {
+    const o = s.objects.find(x => x.id === id);
+    return o ? currentPose(s, o).pos[1] : 0;
+  });
+  const toFloor = () => {
+    const s = store.getState();
+    const o = s.objects.find(x => x.id === id);
+    if (!o) return;
+    const p = currentPose(s, o).pos;
+    moveObject(id, { pos: [p[0], 0, p[2]] });
+  };
+  return (
+    <div className="pose">
+      <h3>{t('pose.title')}</h3>
+      <label className="field">
+        <span>{t('pose.presets')}</span>
+        <select value={preset} onChange={e => e.target.value && set(POSE_PRESETS[e.target.value as PosePresetId])}>
+          {!preset && <option value="">{t('pose.custom')}</option>}
+          {POSE_PRESET_IDS.map(p => <option key={p} value={p}>{t(`pose.preset.${p}` as TKey)}</option>)}
+        </select>
+      </label>
+      {POSE_GROUPS.map(g => (
+        <div key={g} className="pose-group">
+          <button className={`pose-toggle${changed(g) ? ' changed' : ''}`} aria-expanded={open === g} onClick={() => setOpen(open === g ? null : g)}>
+            <span className="chev" aria-hidden="true">{open === g ? '▾' : '▸'}</span>{t(`pose.${g}` as TKey)}
+          </button>
+          {open === g && POSE_JOINTS.filter(j => j.group === g).map(j => {
+            const v = poseValue(pose, j.key);
+            return (
+              <label key={j.key} className="field" title={t('pose.reset')} onDoubleClick={() => setJoint(j.key, 0)}>
+                <span>{t(jointLabel(j.key))} <output>{Math.round(v)}°</output></span>
+                <input type="range" min={j.min} max={j.max} step={1} value={v} onChange={e => setJoint(j.key, Number(e.target.value))} />
+              </label>
+            );
+          })}
+        </div>
+      ))}
+      <div className="seg small pose-actions">
+        <button onClick={() => set(mirrorPose(pose, 'l'))} title={t('pose.mirror')}>{t('pose.mirrorL')}</button>
+        <button onClick={() => set(mirrorPose(pose, 'r'))} title={t('pose.mirror')}>{t('pose.mirrorR')}</button>
+        <button onClick={() => set(undefined)}>{t('pose.neutral')}</button>
+      </div>
+      <button className="wide" onClick={toFloor} disabled={Math.abs(y) < 1e-4} title={t('pose.floorHint')}>{t('pose.floor')}</button>
+      <p className="note">{t('pose.note')}</p>
     </div>
   );
 }
@@ -602,6 +668,9 @@ function FormatSection() {
     </Section>
   );
 }
+
+/** Ruoli di una forma, nell'ordine del selettore. */
+const ROLES: ObjectRole[] = ['subject', 'prop', 'helper'];
 
 /** Pannello sinistro: tutto ciò che riguarda la camera. */
 export function Panel() {

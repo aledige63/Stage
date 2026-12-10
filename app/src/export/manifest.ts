@@ -1,0 +1,157 @@
+import { objectSize, type AppState, type SceneObject } from '../store';
+import { objectAt } from '../engine/subjectMotion';
+import { t } from '../i18n';
+import { cameraMotion, exportFrames, figureState, firstEntry, posePresetOf } from './compilerData';
+import { compilerFigures, guideLabelOf, guideNameOf, isNamedProp } from './prompt';
+
+/**
+ * manifest.json del pacchetto Stage → Compiler, contratto v1. Funzione pura: tutto viene
+ * dall'istantanea `s` e dai file già prodotti (byte e SHA-256 calcolati prima). I testi dell'interfaccia restano fuori: campi e valori in inglese.
+ */
+
+export type AssetId = 'video-main' | 'video-text' | 'opening-image' | 'opening-text' | 'closing-image' | 'closing-text' | 'project';
+
+export interface PackageAsset {
+  id: AssetId;
+  path: string;
+  kind: 'video' | 'image' | 'text' | 'json';
+  mime_type: string;
+  bytes: number;
+  sha256: string;
+  width?: number;
+  height?: number;
+  aspect_ratio?: string;
+  description_en?: string;
+}
+
+export interface ManifestMeta {
+  exportId: string;
+  createdAt: string;
+  /** testo Video modificato a mano nella finestra Esporta */
+  videoTextEdited: boolean;
+}
+
+const KIND_EN: Record<string, string> = {
+  manichino: 'mannequin', cubo: 'box', sfera: 'sphere', cilindro: 'cylinder', pannello: 'panel', importato: 'imported_proxy',
+};
+const COLOR_EN: Record<string, string> = {
+  grigio: 'gray', bianco: 'white', nero: 'black', rosso: 'red', blu: 'blue', giallo: 'yellow', verde: 'green', arancio: 'orange',
+};
+
+const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
+
+/** Ruolo della guida Video: con figure da associare trasferisce camera e figure (come dice il testo). */
+export const videoRole = (s: AppState) => (compilerFigures(s).length ? 'camera_and_subject_motion' : 'camera');
+
+/** Descrizioni brevi su una riga dei media, per attivarli nel Compiler. */
+export function mediaDescriptions(s: AppState) {
+  const figures = compilerFigures(s);
+  const who = figures.map(o => guideLabelOf(s, o));
+  const list = who.length ? who.join(', ') : '';
+  const cam = cameraMotion(s);
+  const camText = `${cam.motion_intent === 'static' ? 'static' : 'moving'} camera${cam.handheld_enabled ? ' with handheld shake' : ''}`;
+  return {
+    video: `Stage guide video, ${s.duration} s, ${s.aspect}, ${camText}${list ? `, showing ${list}` : ''}.`,
+    opening: `Opening composition of the Stage guide${list ? ` with ${list}` : ''}.`,
+    closing: `Closing composition of the Stage guide${list ? ` with ${list}` : ''}.`,
+  };
+}
+
+function figureEntry(s: AppState, o: SceneObject) {
+  const f = exportFrames(s);
+  const start = figureState(s, o, 0);
+  const entry = start.presence === 'out_of_frame' ? firstEntry(s, o) : undefined;
+  const id = posePresetOf(o);
+  const withLabel = <T extends { pose?: { id?: string; description_en: string } }>(st: T): T =>
+    st.pose && id ? { ...st, pose: { ...st.pose, label: t(`pose.preset.${id}`) } } : st;
+  return {
+    id: o.id,
+    name: o.label?.trim() || o.name,
+    guide_label: guideLabelOf(s, o),
+    kind: KIND_EN[o.kind] ?? o.kind,
+    ...(o.kind !== 'importato' && o.color ? { color: COLOR_EN[o.color] ?? o.color } : {}),
+    mapping_required: true,
+    initial_state: withLabel({ ...start, ...(entry ?? {}) }),
+    final_state: withLabel(figureState(s, o, f.sceneTime(f.count - 1))),
+  };
+}
+
+/** Oggetti di scena (ruolo "Oggetto di scena" con un nome): solo tracciabilità, nessuna istruzione. */
+function sceneObjects(s: AppState) {
+  return s.objects.filter(o => !o.hidden && isNamedProp(o)).map(o => {
+    const d = objectSize(o, objectAt(o, 0).scale);
+    return {
+      id: o.id,
+      name: o.label?.trim() || o.name,
+      role: 'scene_object',
+      guide_shape: guideNameOf(s, o),
+      ...(d ? {
+        size_m: {
+          length: Math.max(d[0], d[2]),
+          width: Math.min(d[0], d[2]),
+          height: d[1],
+          reference: 'object_bounds_with_scale',
+          measured_at_scene_time_s: 0,
+        },
+      } : {}),
+    };
+  });
+}
+
+export function buildManifest(s: AppState, assets: PackageAsset[], meta: ManifestMeta) {
+  const f = exportFrames(s);
+  const has = (id: AssetId) => assets.some(a => a.id === id);
+  const figures = compilerFigures(s);
+  const figureIds = figures.map(o => o.id);
+  const video = has('video-main');
+  const guides: Record<string, unknown>[] = [];
+  if (video) {
+    const role = videoRole(s);
+    guides.push({ asset_id: 'video-main', role, prompt_asset_id: 'video-text', figure_ids: role === 'camera' ? [] : figureIds, clip_scope: 'full_action' });
+  }
+  if (has('opening-image')) {
+    guides.push({
+      asset_id: 'opening-image', role: 'initial_composition', ...(has('opening-text') ? { prompt_asset_id: 'opening-text' } : {}),
+      figure_ids: figureIds, reference_phase: 'opening', scene_time_s: 0,
+      ...(video ? { source_time_s: 0, source_frame_index: 0 } : {}),
+    });
+  }
+  if (has('closing-image')) {
+    const last = f.count - 1;
+    guides.push({
+      asset_id: 'closing-image', role: 'composition_previz', ...(has('closing-text') ? { prompt_asset_id: 'closing-text' } : {}),
+      figure_ids: figureIds, reference_phase: 'closing', scene_time_s: r6(f.sceneTime(last)),
+      ...(video ? { source_time_s: r6(f.videoTime(last)), source_frame_index: last } : {}),
+    });
+  }
+  const props = sceneObjects(s);
+  const texts = Object.fromEntries(assets.filter(a => a.kind === 'text').map(a => [a.id, a.id === 'video-text' && meta.videoTextEdited ? 'edited_by_user' : 'generated']));
+  return {
+    format: 'stage-compiler-package',
+    schema_version: 1,
+    export_id: meta.exportId,
+    created_at: meta.createdAt,
+    producer: { name: 'Stage', version: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev' },
+    origin: { project_id: s.projectId, project_name: s.projectName, shot_id: 'main', shot_name: s.projectName },
+    timeline: {
+      duration_s: r6(f.count / s.fps),
+      fps: { numerator: s.fps, denominator: 1 },
+      frame_count: f.count,
+      scene_duration_s: s.duration,
+      sampling: 'endpoint_inclusive',
+    },
+    camera: cameraMotion(s),
+    assets,
+    guides,
+    figures: figures.map(o => figureEntry(s, o)),
+    extensions: {
+      ...(props.length ? { 'stage.scene_objects': props } : {}),
+      'stage.texts': texts,
+      'stage.presence_method': {
+        method: 'mesh_frustum',
+        description_en: 'Presence is computed per exported frame from the displayed guide mesh (posed mannequin, cylinder or block, as in the video) against all six planes of the export camera (near 0.05 m, far 300 m), including handheld shake. Fully inside = in_frame; partly inside or clipped triangles = partially_in_frame; otherwise out_of_frame; no geometry (imported proxies) = unknown.',
+        limits_en: 'Geometry only: no occlusion, no motion between frames, no judgment of the generated H3 video.',
+      },
+    },
+  };
+}

@@ -1,9 +1,11 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { setState, store, useApp } from '../store';
 import { pause } from '../timeline';
-import { exportSize, exportVideo, videoSupported, type Resolution } from '../export/video';
-import { DEFAULT_TOKENS, generateCompilerPrompt, generatePrompt, generateRef2vaPrompt } from '../export/prompt';
+import { exportSize, exportStill, exportVideo, stillFrame, videoSupported, type Resolution, type StillKind } from '../export/video';
+import { DEFAULT_TOKENS, generateCompilerPrompt, generatePicturePrompt, generatePrompt, generateRef2vaPrompt } from '../export/prompt';
 import { pickSaveTarget, sanitizeFileName } from '../export/files';
+import { compilerChecks } from '../export/compilerChecks';
+import { exportPackage, packageBlockers, type PackageParts } from '../export/package';
 import { useT, type TKey } from '../i18n';
 import { SubjectPicker } from './Panel';
 
@@ -15,15 +17,45 @@ function readTokens(): typeof DEFAULT_TOKENS {
   }
 }
 
+/** Controlli sulle figure per il Compiler: gli errori bloccheranno il pacchetto, gli avvisi no. */
+function CompilerChecks() {
+  const t = useT();
+  // si ricalcola quando cambiano oggetti, stile o durata
+  useApp(s => s.objects);
+  useApp(s => s.style);
+  useApp(s => s.duration);
+  const issues = compilerChecks(store.getState());
+  if (!issues.length) return null;
+  const blocking = issues.some(i => i.level === 'error');
+  return (
+    <div className="checks" role="status" aria-label={t('check.title')}>
+      {issues.map((i, n) => <p key={n} className={i.level === 'error' ? 'check-error' : 'warn'}>{t(i.key, i.params)}</p>)}
+      {blocking && <p className="muted">{t('check.blocking')}</p>}
+    </div>
+  );
+}
+
 /** Testo del prompt modificabile, con copia, salvataggio e rigenerazione. */
-function PromptBox({ title, note, make, fileName, rows, setStatus, children, collapsed, counter }: {
+function PromptBox({ title, note, make, fileName, rows, setStatus, children, collapsed, counter, onText }: {
   title: TKey; note: TKey; make: () => string; fileName: string; rows: number; collapsed?: boolean;
   /** mostra il numero di caratteri */
   counter?: boolean;
   setStatus: (s: string) => void; children?: ReactNode;
+  /** riceve il testo attuale e quello generato da cui parte (per sapere se è stato modificato a mano) */
+  onText?: (text: string, generatedFrom: string) => void;
 }) {
   const t = useT();
-  const [text, setText] = useState(make);
+  const [generated, setGenerated] = useState(make);
+  const [text, setTextState] = useState(generated);
+  const setText = (v: string, from = generated) => {
+    setTextState(v);
+    onText?.(v, from);
+  };
+  const regen = () => {
+    const g = make();
+    setGenerated(g);
+    setText(g, g);
+  };
 
   const copy = async () => {
     try {
@@ -51,7 +83,7 @@ function PromptBox({ title, note, make, fileName, rows, setStatus, children, col
         <button onClick={copy}>{t('ex.copy')}</button>
         <button onClick={save}>{t('ex.saveTxt')}</button>
         <span className="spacer" />
-        <button onClick={() => setText(make())} title={t('ex.regenTitle')}>{t('ex.regen')}</button>
+        <button onClick={regen} title={t('ex.regenTitle')}>{t('ex.regen')}</button>
       </div>
     </>
   );
@@ -83,6 +115,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
 
   const [tokens, setTokens] = useState(readTokens);
   const [ref2vaKey, setRef2vaKey] = useState(0);
+  const [stillKind, setStillKind] = useState<StillKind>('initial');
+  const [parts, setParts] = useState<PackageParts>({ video: true, opening: true, closing: true, project: true });
+  // testo Compiler come appare nel riquadro (null = non toccato: il pacchetto lo rigenera)
+  const compilerText = useRef<{ text: string; generatedFrom: string } | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [status, setStatus] = useState('');
   const abort = useRef<AbortController | null>(null);
@@ -103,6 +139,52 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       const blob = await exportVideo({ res, silentAudio, signal: ctrl.signal, onProgress: setProgress });
       await target.write(blob);
       setStatus(t('ex.saved', { name: baseName + '.mp4', mb: (blob.size / 1e6).toFixed(1) }));
+    } catch (e) {
+      const err = e as Error;
+      setStatus(err.name === 'AbortError' ? t('ex.cancelled') : t('ex.error', { msg: err.message }));
+    } finally {
+      setProgress(null);
+      abort.current = null;
+    }
+  };
+
+  // immagine guida: sempre un fotogramma del video guida (stesso tempo, stessa camera, stesso tremolio)
+  const saveStill = async (kind: StillKind) => {
+    pause();
+    setStillKind(kind);
+    const f = stillFrame(store.getState(), kind);
+    const name = `${baseName}_${kind === 'frame' ? `frame${String(f.index).padStart(4, '0')}` : kind}.png`;
+    const target = await pickSaveTarget(name, t('file.image'), 'image/png', '.png');
+    if (!target) return;
+    try {
+      const out = await exportStill(res, kind);
+      await target.write(out.blob);
+      setStatus(t('ex.stillSaved', { name, frame: out.index, s: out.videoTime.toFixed(3) }));
+    } catch (e) {
+      setStatus(t('ex.error', { msg: (e as Error).message }));
+    }
+  };
+
+  const runPackage = async () => {
+    pause();
+    const st = store.getState();
+    const vt = compilerText.current ?? undefined;
+    const blockers = packageBlockers(st, parts, vt);
+    if (blockers.length) {
+      setStatus(blockers.join(' '));
+      return;
+    }
+    const name = `${baseName}.stage-compiler.zip`;
+    const target = await pickSaveTarget(name, t('file.zip'), 'application/zip', '.zip');
+    if (!target) return;
+    const ctrl = new AbortController();
+    abort.current = ctrl;
+    setProgress(0);
+    setStatus(t('pkg.building'));
+    try {
+      const { blob } = await exportPackage({ res, silentAudio, parts, videoText: vt, signal: ctrl.signal, onProgress: setProgress });
+      await target.write(blob);
+      setStatus(t('pkg.saved', { name, mb: (blob.size / 1e6).toFixed(1) }));
     } catch (e) {
       const err = e as Error;
       setStatus(err.name === 'AbortError' ? t('ex.cancelled') : t('ex.error', { msg: err.message }));
@@ -159,10 +241,32 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           </div>
         </section>
 
+        <section>
+          <h3>{t('ex.stills')}</h3>
+          <p className="muted">{t('ex.stillsNote')}</p>
+          <div className="row">
+            {(['initial', 'final', 'frame'] as StillKind[]).map(k => (
+              <button key={k} disabled={busy} onClick={() => saveStill(k)}>{t(`ex.still.${k}`)}</button>
+            ))}
+          </div>
+        </section>
+
         <PromptBox title="ex.prompt" note="ex.promptNote" rows={9} fileName={baseName + '.txt'}
           make={() => generatePrompt(store.getState())} setStatus={setStatus} />
         <PromptBox title="ex.compiler" note="ex.compilerNote" rows={12} fileName={baseName + '_compiler.txt'}
-          make={() => generateCompilerPrompt(store.getState())} setStatus={setStatus} counter />
+          make={() => generateCompilerPrompt(store.getState())} setStatus={setStatus} counter
+          onText={(text, generatedFrom) => { compilerText.current = { text, generatedFrom }; }}>
+          <CompilerChecks />
+        </PromptBox>
+        {/* testo dell'ultima immagine scelta (la chiave lo ricrea) */}
+        <PromptBox key={`pic-${stillKind}`} title="ex.picture" note="ex.pictureNote" rows={8} fileName={`${baseName}_${stillKind}_picture.txt`}
+          make={() => { const st = store.getState(); return generatePicturePrompt(st, stillKind, stillFrame(st, stillKind).sceneTime); }} setStatus={setStatus} counter>
+          <div className="seg">
+            {(['initial', 'final', 'frame'] as StillKind[]).map(k => (
+              <button key={k} className={k === stillKind ? 'on' : ''} onClick={() => setStillKind(k)}>{t(`ex.still.${k}`)}</button>
+            ))}
+          </div>
+        </PromptBox>
         {/* la chiave ricrea il testo quando cambiano i segnaposto */}
         <PromptBox key={ref2vaKey} collapsed title="ex.ref2va" note="ex.ref2vaNote" rows={12} fileName={baseName + '_ref2va.txt'}
           make={() => generateRef2vaPrompt(store.getState(), tokens)} setStatus={setStatus}>
@@ -171,6 +275,22 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <label>{t('ex.tokenVideo')} <input value={tokens.video} onChange={e => setToken('video', e.target.value)} onBlur={() => setRef2vaKey(k => k + 1)} /></label>
           </div>
         </PromptBox>
+
+        <section>
+          <h3>{t('pkg.title')}</h3>
+          <p className="muted">{t('pkg.note')}</p>
+          <div className="row">
+            {(['video', 'opening', 'closing', 'project'] as (keyof PackageParts)[]).map(k => (
+              <label key={k} className="check">
+                <input type="checkbox" checked={parts[k]} disabled={busy} onChange={e => setParts({ ...parts, [k]: e.target.checked })} />
+                {t(`pkg.part.${k}`)}
+              </label>
+            ))}
+          </div>
+          <div className="row">
+            <button className="primary" disabled={busy || (parts.video && !videoSupported())} onClick={runPackage}>{t('pkg.export')}</button>
+          </div>
+        </section>
 
         <p className="status">{status}</p>
       </div>

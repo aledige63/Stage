@@ -1,10 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Engine } from './engine/Engine';
 import { Panel, RightPanel } from './ui/Panel';
 import { Timeline } from './ui/Timeline';
 import { ProjectBar } from './ui/ProjectBar';
-import { useApp } from './store';
-import { useT } from './i18n';
+import { setState, useApp } from './store';
+import { useT, type TKey } from './i18n';
 
 export default function App() {
   const shotArea = useRef<HTMLDivElement>(null);
@@ -18,6 +18,15 @@ export default function App() {
   const safe = useApp(s => s.safe);
   const lightBg = useApp(s => s.style.bg === 'chiaro');
   const t = useT();
+  const notice = useApp(s => s.notice);
+  const [shown, setShown] = useState<string | null>(null);
+  // l'avviso resta qualche secondo dopo l'ultima volta che è stato richiesto
+  useEffect(() => {
+    if (!notice) return;
+    setShown(notice.key);
+    const timer = setTimeout(() => { setShown(null); setState({ notice: null }); }, 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     const engine = new Engine({
@@ -52,6 +61,7 @@ export default function App() {
                   </>
                 )}
               </div>
+              {shown && <div className="notice" role="status">{t(shown as TKey)}</div>}
             </div>
             <footer className="hint">{t('shot.hint')}</footer>
           </section>

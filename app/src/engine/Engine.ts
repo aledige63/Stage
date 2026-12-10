@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { CAMERA_SEL, colorCss, isCameraSel, MANNEQUIN_HEIGHT, objectHeight, store, setState, TARGET_SEL, type AppState, type CameraState, type ObjectKind, type StyleState, type Vec3 } from '../store';
+import { CAMERA_SEL, colorCss, flashNotice, isCameraSel, MANNEQUIN_HEIGHT, objectHeight, store, setState, TARGET_SEL, type AppState, type CameraState, type ObjectKind, type StyleState, type Vec3 } from '../store';
 import {
-  applyToCamera, aspectValue, cameraQuaternion, crane, distance, dolly, moveCameraTo, orbit, pan, pedestal, roll, rollCameraTo, rotateCameraTo, step, tilt,
+  applyToCamera, aspectValue, cameraQuaternion, crane, distance, dolly, dollyBlocked, moveCameraTo, orbit, pan, pedestal, roll, rollCameraTo, rotateCameraTo, step, tilt,
   truck, zoom,
 } from './cameraOps';
 import { buildEnvironment } from './environment';
 import { buildMannequin } from './mannequin';
+import { applyPose } from './pose';
 import { held, KEYMAP } from './input';
 import { samplePath } from './interpolation';
 import { handheldShake, type Shake } from './handheld';
@@ -311,6 +312,7 @@ export class Engine {
         // il manichino ruota solo attorno all'asse verticale e si scala con la sua altezza
         node.rotation.set(0, p.rot[1] * DEG, 0);
         node.scale.setScalar(objectHeight(o) / MANNEQUIN_HEIGHT);
+        applyPose(node.userData.rig as THREE.Object3D, o.pose);
       } else {
         node.rotation.set(p.rot[0] * DEG, p.rot[1] * DEG, p.rot[2] * DEG);
         node.scale.set(...p.scale);
@@ -382,6 +384,7 @@ export class Engine {
           const mat = new THREE.MeshStandardMaterial({ roughness: 0.6 });
           node = buildMannequin(mat);
           node.userData.mat = mat;
+          node.userData.rig = node.children.find(c => c.userData.part === 'manichino');
           this.scene.add(node);
         } else {
           node = makePrimitive(o.kind);
@@ -509,8 +512,10 @@ export class Engine {
     const signal = this.abort.signal;
     let drag: { button: number; x: number; y: number } | null = null;
 
-    const cam = () => store.getState().camera;
-    const setCam = (camera: AppState['camera']) => setState({ camera });
+    // si lavora sulla camera vista (con il target agganciato e l'inseguimento) e si salva quella di
+    // base: così dolly e orbite vanno verso il punto agganciato, non verso il vecchio target salvato
+    const cam = () => effectiveCamera(store.getState());
+    const setCam = (camera: AppState['camera']) => setState({ camera: toBaseCamera(store.getState(), camera) });
 
     area.addEventListener('contextmenu', e => e.preventDefault(), { signal });
     area.addEventListener('pointerdown', e => {
@@ -551,7 +556,11 @@ export class Engine {
       if (e.altKey) setCam(roll(c, delta * 0.03));
       else if (e.shiftKey) setCam(zoom(c, -delta * 0.002));
       else if (e.ctrlKey) setCam(crane(c, -delta * 0.004));
-      else setCam(dolly(c, -delta * 0.0015 * Math.max(1, distance(c))));
+      else {
+        const d = -delta * 0.0015 * Math.max(1, distance(c));
+        if (dollyBlocked(c, d)) flashNotice('notice.dollyLimit');
+        setCam(dolly(c, d));
+      }
     }, { signal, passive: false });
 
     area.addEventListener('keydown', e => {
@@ -717,9 +726,12 @@ export class Engine {
     else if (held.size) {
       const s = store.getState();
       const k = dt * s.speed * (this.fast ? 3 : 1);
-      let c = s.camera;
-      for (const [action, sign] of held.values()) c = step(c, action, sign * k);
-      setState({ camera: c });
+      let c = effectiveCamera(s);
+      for (const [action, sign] of held.values()) {
+        if (action === 'dolly' && dollyBlocked(c, sign * k * Math.max(0.3, distance(c) * 0.6))) flashNotice('notice.dollyLimit');
+        c = step(c, action, sign * k);
+      }
+      setState({ camera: toBaseCamera(s, c) });
     }
 
     this.render();

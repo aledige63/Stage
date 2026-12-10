@@ -1,3 +1,4 @@
+import type { MannequinPose } from './engine/pose';
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 
@@ -46,6 +47,8 @@ export interface ObjectKey extends ObjectPose {
   easing: Easing;
 }
 
+export type ObjectRole = 'subject' | 'prop' | 'helper';
+
 export interface SceneObject extends ObjectPose {
   id: string;
   kind: ObjectKind;
@@ -55,10 +58,17 @@ export interface SceneObject extends ObjectPose {
   color?: ColorId;
   /** manichino: altezza in metri */
   height?: number;
+  /** manichino: angoli delle articolazioni (gradi); senza, posa neutra */
+  pose?: MannequinPose;
   /** nome scelto dall'utente (compare anche nel prompt); senza, tipo e numero */
   label?: string;
-  /** forma semplice che nel video finale è un soggetto (un'auto, un animale...): nel prompt per il Compiler va associata */
-  mapped?: boolean;
+  /**
+   * Cosa rappresenta una forma (non i manichini, che sono sempre personaggi):
+   * - 'subject': un soggetto da associare nel Compiler (l'auto protagonista, un animale…)
+   * - 'prop' (predefinito): un oggetto della scena finale descritto dal nome ("car", "table")
+   * - 'helper': solo riferimento, non va riprodotto
+   */
+  role?: ObjectRole;
   /** timeline propria; senza keyframe valgono pos, rot e scale */
   keys?: ObjectKey[];
   /** oggetti importati: posizione nell'elenco degli oggetti del file */
@@ -141,6 +151,8 @@ export interface Keyframe {
 export interface SubjectPose {
   pos: Vec3;
   yaw: number;
+  /** manichino in posa: angoli e scala (altezza / 1,8 m), per i punti del corpo */
+  body?: { pose: MannequinPose; k: number };
 }
 
 /**
@@ -164,6 +176,8 @@ export interface AppState {
   /** lingua dell'interfaccia (preferenza del browser, non fa parte del progetto) */
   lang: Lang;
   projectName: string;
+  /** identità del progetto, stabile fra salvataggi, rinomine ed export (pacchetto per il Compiler) */
+  projectId: string;
   exportRes: 720 | 1080;
   /** traccia audio muta nel video esportato */
   exportAudio: boolean;
@@ -195,6 +209,8 @@ export interface AppState {
   camera: CameraState;
   /** moltiplicatore di velocità per tastiera e pulsanti */
   speed: number;
+  /** avviso breve sopra la vista camera (chiave di traduzione), con l'istante in cui è apparso */
+  notice: { key: string; at: number } | null;
   objects: SceneObject[];
   blenderScene: BlenderScene | null;
   selectedId: string | null;
@@ -259,6 +275,7 @@ export const DEFAULT_CAMERA: CameraState = { pos: [0, 1.5, 5], target: [0, 1.1, 
 export const store = createStore<AppState>()(() => ({
   lang: LANG,
   projectName: LANG === 'it' ? 'Nuovo movimento' : 'New shot',
+  projectId: crypto.randomUUID(),
   exportRes: 1080,
   exportAudio: true,
   duration: 5,
@@ -280,6 +297,7 @@ export const store = createStore<AppState>()(() => ({
   handheld: { enabled: false, intensity: 0.35, frequency: 1, seed: 1 },
   camera: DEFAULT_CAMERA,
   speed: 1,
+  notice: null,
   objects: [DEFAULT_MANNEQUIN],
   blenderScene: null,
   selectedId: null,
@@ -352,4 +370,12 @@ export function removeObject(id: string) {
       lock: s.lock.targetId === id ? { ...s.lock, targetId: null } : s.lock,
     };
   });
+}
+
+/** Mostra un avviso breve sopra la vista camera (ripetuto di continuo, non ridisegna l'interfaccia). */
+export function flashNotice(key: string) {
+  const n = store.getState().notice;
+  const now = performance.now();
+  if (n && n.key === key && now - n.at < 1000) return;
+  setState({ notice: { key, at: now } });
 }

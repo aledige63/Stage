@@ -1,3 +1,4 @@
+import { cleanPose } from './engine/pose';
 import { DEFAULT_CAMERA, INITIAL_STATE, DEFAULT_LOCK, DEFAULT_STYLE, MANNEQUIN_ID, setState, store, type AppState, type ColorId, type ObjectKey, type SceneObject, type Vec3 } from './store';
 import { pickSaveTarget, sanitizeFileName } from './export/files';
 import { t } from './i18n';
@@ -7,14 +8,15 @@ import { clearHistory } from './history';
 // temporaneo dell'interfaccia (testina, selezione, riproduzione).
 
 const FORMAT = 'stage-project';
-const VERSION = 3;
+// 4: ruolo degli oggetti (role) al posto di "mapped"
+const VERSION = 4;
 const AUTOSAVE_KEY = 'stage:autosave';
 // il file della scena può superare il limite di localStorage: nel salvataggio automatico sta in IndexedDB
 const SCENE_DB = 'stage';
 const SCENE_STORE = 'scene';
 
-const SAVED_KEYS = [
-  'projectName', 'exportRes', 'exportAudio', 'duration', 'fps', 'keyframes', 'lock', 'subjectId', 'loop',
+export const SAVED_KEYS = [
+  'projectName', 'projectId', 'exportRes', 'exportAudio', 'duration', 'fps', 'keyframes', 'lock', 'subjectId', 'loop',
   'aspect', 'thirds', 'center', 'safe', 'handheld', 'camera', 'speed', 'objects', 'blenderScene', 'style',
 ] as const;
 
@@ -28,7 +30,11 @@ interface ProjectFile {
 }
 
 function snapshot(): ProjectFile {
-  const s = store.getState();
+  return projectFileOf(store.getState());
+}
+
+/** Il file di progetto di uno stato (anche un'istantanea, per l'allegato del pacchetto). */
+export function projectFileOf(s: AppState): ProjectFile {
   const data = Object.fromEntries(SAVED_KEYS.map(k => [k, s[k]])) as SavedState;
   return { format: FORMAT, version: VERSION, savedAt: new Date().toISOString(), data };
 }
@@ -66,20 +72,33 @@ export function validate(raw: unknown): SavedState {
   for (const k of d.keyframes) {
     if (typeof k.time !== 'number' || !isVec3(k.camera?.pos) || !isVec3(k.camera?.target)) throw new Error(t('err.badKeyframe'));
   }
-  return d as SavedState;
+  // la versione del file serve alla conversione (migrateObjects), poi si toglie
+  return { ...d, fileVersion: typeof f.version === 'number' ? f.version : 1 } as SavedState;
 }
 
 /** Campi dei progetti precedenti (versioni 1 e 2), convertiti all'apertura. */
 interface Legacy {
+  /** versione del file letto (aggiunta da validate) */
+  fileVersion?: number;
   subjectHeight?: number;
   subjectKeys?: { id: string; time: number; pos: Vec3; yaw: number; easing: ObjectKey['easing'] }[];
 }
 
 const LEGACY_MANN_COLORS: Record<string, ColorId> = { grigio: 'grigio', bianco: 'bianco', arancio: 'arancio' };
 
-function migrateObjects(d: SavedState & Legacy): SceneObject[] {
+export function migrateObjects(d: SavedState & Legacy): SceneObject[] {
   const mann = LEGACY_MANN_COLORS[(d.style as { mann?: string } | undefined)?.mann ?? ''] ?? 'grigio';
   return d.objects.map(o => {
+    // posa del manichino: solo articolazioni note e dentro i limiti (progetti vecchi = posa neutra)
+    if (o.pose !== undefined) o = { ...o, pose: cleanPose(o.pose) };
+    // la vecchia casella "rappresenta un soggetto" (file fino alla versione 3) diventa il ruolo. Le forme
+    // non segnate erano escluse dal prompt: quelle con un nome diventano "solo riferimento", così non
+    // compaiono di colpo come oggetti della scena finale; l'utente le promuove a mano. Senza nome
+    // restano oggetti di scena senza nome, che si trattano già come blocchi esclusi.
+    const { mapped, ...rest } = o as SceneObject & { mapped?: boolean };
+    if (mapped !== undefined) o = { ...rest, role: rest.role ?? (mapped ? 'subject' : undefined) };
+    if ((d.fileVersion ?? VERSION) < 4 && o.kind !== 'manichino' && !mapped && !o.role && o.label?.trim()) o = { ...o, role: 'helper' };
+    if (o.role !== undefined && !['subject', 'prop', 'helper'].includes(o.role)) o = { ...o, role: undefined };
     if (o.id !== MANNEQUIN_ID || o.color) return o;
     // il vecchio manichino unico: colore dallo stile, altezza e keyframe del soggetto
     const keys = d.subjectKeys?.map(k => ({ id: k.id, time: k.time, easing: k.easing, pos: k.pos, rot: [0, k.yaw, 0] as Vec3, scale: [1, 1, 1] as Vec3 }));
@@ -90,10 +109,12 @@ function migrateObjects(d: SavedState & Legacy): SceneObject[] {
 function applyData(raw: SavedState) {
   const d = raw as SavedState & Legacy;
   const objects = migrateObjects(d);
-  const { subjectHeight: _h, subjectKeys: _k, ...rest } = d;
+  const { subjectHeight: _h, subjectKeys: _k, fileVersion: _v, ...rest } = d;
   const { mann: _m, ...style } = { ...DEFAULT_STYLE, ...d.style } as typeof DEFAULT_STYLE & { mann?: string };
   setState({
     ...rest,
+    // progetti salvati prima dell'ID: lo ricevono adesso e lo tengono dal prossimo salvataggio
+    projectId: typeof d.projectId === 'string' && d.projectId.trim() ? d.projectId : crypto.randomUUID(),
     blenderScene: d.blenderScene ?? null,
     lock: { ...DEFAULT_LOCK, ...d.lock, follow: d.lock?.follow === 'parallel' || d.lock?.follow === 'behind' ? d.lock.follow : undefined },
     subjectId: d.subjectId !== undefined ? d.subjectId : objects.some(o => o.id === MANNEQUIN_ID) ? MANNEQUIN_ID : null,
@@ -136,6 +157,7 @@ export function newProject() {
   setState({
     ...Object.fromEntries(SAVED_KEYS.map(k => [k, INITIAL_STATE[k]])),
     projectName: t('project.defaultName'),
+    projectId: crypto.randomUUID(),
     selectedObjKey: null,
     pendingPoses: {},
     gizmo: 'translate',

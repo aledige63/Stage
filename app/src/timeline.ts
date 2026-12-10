@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import {
-  setState, store, subjectScale, updateObject,
+  setState, store, updateObject,
   type AppState, type CameraState, type Easing, type Keyframe, type ObjectKey, type ObjectPose, type PathMode, type SceneObject, type TargetLock, type Vec3,
 } from './store';
 import { panDelta } from './engine/interpolation';
-import { baseCameraAt, currentPose, effectiveCamera, subjectAt, toBaseAt, toBaseCamera } from './engine/subjectMotion';
+import { baseCameraAt, currentPose, effectiveCamera, posedSubjectScale, subjectAt, toBaseAt, toBaseCamera } from './engine/subjectMotion';
 import { pan } from './engine/cameraOps';
 
 export const DURATION_MIN = 2;
@@ -205,6 +205,8 @@ export function moveObject(id: string, patch: Partial<ObjectPose>) {
   const s = store.getState();
   const o = s.objects.find(x => x.id === id);
   if (!o) return;
+  // il manichino non scende sotto il pavimento (con la posa il suo punto più basso è all'origine)
+  if (o.kind === 'manichino' && patch.pos && patch.pos[1] < 0) patch = { ...patch, pos: [patch.pos[0], 0, patch.pos[2]] };
   if (o.keys?.length) setState({ pendingPoses: { ...s.pendingPoses, [id]: { ...currentPose(s, o), ...patch } } });
   else updateObject(id, patch);
 }
@@ -441,7 +443,7 @@ export function applyPreset(id: PresetId) {
   const start = subjectAt(s, 0) ?? center;
   const end = subjectAt(s, s.duration) ?? center;
   const p = PRESET_SHOTS[id];
-  const k = subjectScale(s);
+  const k = posedSubjectScale(s, 0);
   const keyframes: Keyframe[] = [
     { id: newKeyId(), time: 0, camera: toBaseAt(s, shotCamera(start.pos, start.yaw, p.from, k), 0), easing: p.easing, path: p.path },
     { id: newKeyId(), time: s.duration, camera: toBaseAt(s, shotCamera(end.pos, start.yaw, p.to, k), s.duration), easing: p.easing, path: p.path },

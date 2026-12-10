@@ -141,3 +141,44 @@ export async function exportVideo(opts: {
     engine.suspended = false;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Immagini guida (PNG): stesso renderer, stessa camera e stesso tremolio dei fotogrammi dell'MP4
+// ---------------------------------------------------------------------------
+
+export type StillKind = 'initial' | 'final' | 'frame';
+
+/**
+ * Il fotogramma dell'MP4 per un'immagine guida: iniziale = 0, finale = l'ultimo (alla fine della
+ * timeline), "questo frame" = il fotogramma più vicino alla testina, così l'immagine coincide sempre
+ * con un fotogramma del video guida. Stesso campionamento di exportFrames (estremi inclusi).
+ */
+export function stillFrame(s: { duration: number; fps: number; time: number }, kind: StillKind) {
+  const count = Math.max(2, Math.round(s.duration * s.fps));
+  const index = kind === 'initial' ? 0 : kind === 'final' ? count - 1 : Math.min(count - 1, Math.max(0, Math.round((s.time / s.duration) * (count - 1))));
+  return { index, count, sceneTime: (index / (count - 1)) * s.duration, videoTime: index / s.fps };
+}
+
+/** PNG del fotogramma `index` del video guida, alla risoluzione di export, senza aiuti visivi. */
+export async function exportStill(res: Resolution, kind: StillKind): Promise<{ blob: Blob; index: number; sceneTime: number; videoTime: number }> {
+  const engine = currentEngine;
+  if (!engine) throw new Error(t('err.sceneNotReady'));
+  const s = store.getState();
+  const [width, height] = exportSize(s.aspect, res);
+  const f = stillFrame(s, kind);
+  const frames = engine.createFrameRenderer(width, height);
+  engine.suspended = true;
+  try {
+    frames.render(cameraAt(s, f.sceneTime), handheldShake(s.handheld, f.sceneTime), f.sceneTime);
+    // copia subito su un canvas 2D: il buffer WebGL non resta disponibile dopo il disegno
+    const copy = document.createElement('canvas');
+    copy.width = width;
+    copy.height = height;
+    copy.getContext('2d')!.drawImage(frames.canvas, 0, 0);
+    const blob = await new Promise<Blob>((ok, ko) => copy.toBlob(b => (b ? ok(b) : ko(new Error('PNG'))), 'image/png'));
+    return { blob, ...f };
+  } finally {
+    frames.dispose();
+    engine.suspended = false;
+  }
+}

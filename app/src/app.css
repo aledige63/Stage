@@ -108,6 +108,7 @@ button.danger { color: var(--danger); }
 .field { display: block; margin-top: 10px; }
 .field > span { display: flex; justify-content: space-between; font-size: 12px; }
 .field output { color: var(--accent); }
+.field-label { display: block; font-size: 12px; margin: 10px 0 4px; }
 input[type=range] { width: 100%; accent-color: var(--accent); }
 
 /* letture camera */
@@ -176,6 +177,7 @@ kbd {
 .hint { padding: 8px 14px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); }
 
 .shot-area {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -380,6 +382,8 @@ button:disabled { opacity: .5; cursor: default; }
 .modal .tokens label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .modal .tokens input { width: 110px; background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; font: 12px ui-monospace, Consolas, monospace; }
 .modal .warn { color: var(--accent); font-size: 12px; margin: 8px 0 0; }
+.modal .check-error { color: #ff6b6b; font-size: 12px; margin: 8px 0 0; }
+.modal .checks .muted { font-size: 11px; margin: 4px 0 0; }
 .modal .status { color: var(--muted); min-height: 1.4em; margin: 4px 0 0; }
 .progress { flex: 1; height: 8px; background: var(--field); border-radius: 4px; overflow: hidden; }
 .progress div { height: 100%; background: var(--accent); transition: width .1s; }
@@ -409,3 +413,22 @@ fieldset.plain:disabled { opacity: .45; }
 .ov-dark .safe.title { border-color: rgba(170,75,0,.95); }
 .ov-dark .safe span { color: rgba(0,0,0,.85); text-shadow: 0 0 2px #fff; }
 .ov-dark .safe.title span { color: rgb(150,65,0); }
+
+/* posa del manichino */
+.pose-group { border-top: 1px solid var(--line, rgba(127,127,127,.2)); }
+.pose-toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 0;
+  background: none; border: none; color: var(--muted, inherit); font-size: 12px; text-align: left; cursor: pointer;
+}
+.pose-toggle:hover { color: var(--text); }
+.pose-toggle.changed { color: var(--accent); }
+.pose-group .field { margin: 4px 0 8px 16px; }
+.pose-actions { flex-wrap: wrap; margin-top: 8px; }
+
+/* avviso breve sopra la vista camera */
+.notice {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); max-width: calc(100% - 32px);
+  padding: 8px 12px; border-radius: 6px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--accent); font-size: 12px; line-height: 1.4; text-align: center;
+  box-shadow: 0 4px 16px rgba(0,0,0,.35); pointer-events: none;
+}

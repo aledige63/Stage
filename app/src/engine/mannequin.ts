@@ -2,41 +2,59 @@ import * as THREE from 'three';
 
 /**
  * Manichino neutro alto 1,8 m, piedi a y=0, guarda verso +Z.
- * Contiene anche le sagome che possono sostituirlo nel video guida (userData.part).
+ * Il corpo è uno scheletro (gruppo userData.part = 'manichino', snodi con userData.joint, vedi pose.ts);
+ * contiene anche le sagome che possono sostituirlo nel video guida (userData.part).
  */
 export function buildMannequin(mat: THREE.Material): THREE.Group {
   const g = new THREE.Group();
   const visorMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.4 });
 
-  const add = (geo: THREE.BufferGeometry, x: number, y: number, z: number, opts: { mat?: THREE.Material; rz?: number; scale?: Vec } = {}) => {
+  /** Articolazione: un gruppo che ruota, posto nel punto di snodo (coordinate del genitore). */
+  const joint = (parent: THREE.Object3D, name: string, x: number, y: number, z: number) => {
+    const o = new THREE.Group();
+    o.position.set(x, y, z);
+    o.userData.joint = name;
+    parent.add(o);
+    return o;
+  };
+  const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, x: number, y: number, z: number, opts: { mat?: THREE.Material; rz?: number; scale?: Vec } = {}) => {
     const m = new THREE.Mesh(geo, opts.mat ?? mat);
     m.position.set(x, y, z);
     if (opts.rz) m.rotation.z = opts.rz;
     if (opts.scale) m.scale.set(...opts.scale);
     m.castShadow = true;
     m.receiveShadow = true;
-    g.add(m);
+    parent.add(m);
   };
   const cap = (r: number, len: number) => new THREE.CapsuleGeometry(r, len, 6, 16);
 
-  // testa con "visiera" per leggere la direzione dello sguardo
-  add(new THREE.SphereGeometry(0.11, 32, 16), 0, 1.66, 0, { scale: [0.9, 1.1, 1] });
-  add(new THREE.BoxGeometry(0.13, 0.04, 0.05), 0, 1.68, 0.09, { mat: visorMat });
-  add(new THREE.CylinderGeometry(0.045, 0.05, 0.12, 16), 0, 1.52, 0);
-  // busto e bacino
-  add(cap(0.16, 0.28), 0, 1.27, 0, { scale: [1.15, 1, 0.7] });
-  add(cap(0.14, 0.08), 0, 0.98, 0, { scale: [1.1, 1, 0.75] });
-  for (const s of [-1, 1]) {
-    // gambe
-    add(cap(0.07, 0.36), s * 0.1, 0.71, 0);
-    add(cap(0.055, 0.34), s * 0.1, 0.3, 0);
-    add(new THREE.BoxGeometry(0.1, 0.06, 0.24), s * 0.1, 0.03, 0.05);
-    // braccia
-    add(cap(0.05, 0.24), s * 0.26, 1.28, 0, { rz: s * 0.12 });
-    add(cap(0.042, 0.22), s * 0.29, 0.99, 0.02, { rz: s * 0.05 });
-    add(new THREE.SphereGeometry(0.045, 16, 12), s * 0.3, 0.83, 0.02, { scale: [0.8, 1.2, 1] });
+  // scheletro (cinematica diretta): le misure sono quelle del manichino fisso di prima, alto 1,8 m,
+  // ora riferite agli snodi; in posa neutra la sagoma è identica
+  const rig = new THREE.Group();
+  rig.userData.part = 'manichino';
+  g.add(rig);
+  const hips = joint(rig, 'hips', 0, 0.95, 0);
+  add(hips, cap(0.14, 0.08), 0, 0.03, 0, { scale: [1.1, 1, 0.75] });
+  // busto, collo e testa (con "visiera" per leggere la direzione dello sguardo)
+  const torso = joint(hips, 'torso', 0, 0.1, 0);
+  add(torso, cap(0.16, 0.28), 0, 0.22, 0, { scale: [1.15, 1, 0.7] });
+  const neck = joint(torso, 'neck', 0, 0.42, 0);
+  add(neck, new THREE.CylinderGeometry(0.045, 0.05, 0.12, 16), 0, 0.05, 0);
+  add(neck, new THREE.SphereGeometry(0.11, 32, 16), 0, 0.19, 0, { scale: [0.9, 1.1, 1] });
+  add(neck, new THREE.BoxGeometry(0.13, 0.04, 0.05), 0, 0.21, 0.09, { mat: visorMat });
+  // s = +1 lato sinistro del manichino (+X), -1 destro
+  for (const [side, s] of [['l', 1], ['r', -1]] as const) {
+    const shoulder = joint(torso, `${side}Shoulder`, s * 0.24, 0.37, 0);
+    add(shoulder, cap(0.05, 0.24), s * 0.02, -0.14, 0, { rz: s * 0.12 });
+    const elbow = joint(shoulder, `${side}Elbow`, s * 0.04, -0.29, 0);
+    add(elbow, cap(0.042, 0.22), s * 0.01, -0.14, 0.02, { rz: s * 0.05 });
+    add(elbow, new THREE.SphereGeometry(0.045, 16, 12), s * 0.02, -0.3, 0.02, { scale: [0.8, 1.2, 1] });
+    const hip = joint(hips, `${side}Hip`, s * 0.1, -0.05, 0);
+    add(hip, cap(0.07, 0.36), 0, -0.19, 0);
+    const knee = joint(hip, `${side}Knee`, 0, -0.4, 0);
+    add(knee, cap(0.055, 0.34), 0, -0.2, 0);
+    add(knee, new THREE.BoxGeometry(0.1, 0.06, 0.24), 0, -0.47, 0.05);
   }
-  for (const child of g.children) child.userData.part = 'manichino';
 
   // sagome sostitutive: segnano solo posizione e ingombro (il blocco anche la direzione)
   const proxies: [string, THREE.BufferGeometry][] = [

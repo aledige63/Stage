@@ -44,6 +44,9 @@ export function orbit(c: CameraState, dAz: number, dEl: number): CameraState {
   return withPos(c, T.clone().add(new THREE.Vector3().setFromSpherical(s)), T);
 }
 
+/** Il dolly in avanti di d non può arrivare: si fermerebbe a MIN_DISTANCE dal punto mirato. */
+export const dollyBlocked = (c: CameraState, d: number) => d > 0 && distance(c) - d < MIN_DISTANCE + 1e-6;
+
 /** Dolly / push: la camera avanza (d>0) o arretra verso il target. */
 export function dolly(c: CameraState, d: number): CameraState {
   const { P, T, forward } = basis(c);

@@ -152,12 +152,26 @@ La finestra mostra tre prompt:
 - **Prompt per MiniMax Compiler**: solo il corpo narrativo, da incollare nel campo «Prompt guida ·
   inglese» del Compiler con il ruolo «Guida camera + Subject». Il manichino è nominato per colore
   (per associarlo al personaggio del cut) e non ci sono sezioni né `<Subject 1>`/`<Video 1>`.
-  Un oggetto semplice (per esempio un parallelepipedo per un'auto) diventa un altro soggetto da
-  associare se spunti «Rappresenta un soggetto nel video finale» nelle sue proprietà.
-  > **Attenzione:** vale anche per le mesh importate da Blender, e la casella parte **vuota**. Se
-  > sostituisci una forma già associata (es. il parallelepipedo dell'auto) con un modello importato,
-  > spunta di nuovo la casella sul nuovo oggetto: altrimenti il Compiler lo tratta come un blocco di
-  > scena da escludere («Exclude … the simple 3D blocks») e non lo associa a nessun soggetto.
+  Ogni altra forma ha un **ruolo** nelle sue proprietà («Nel video finale è»):
+  - **Soggetto**: un soggetto con un suo riferimento (l'auto protagonista, un animale): diventa
+    un'altra figura da associare, nominata per colore, forma e nome (`the white box named "Hero car"`).
+  - **Oggetto di scena** (predefinito): una cosa della scena finale, descritta dal nome. Rinomina la
+    forma con ciò che rappresenta, in inglese: un cubo rosso chiamato `car` diventa «The red box
+    represents a car in the final scene (about 4.4 m long…). Replace it with the intended car…; do not
+    reproduce the red box.»
+    Senza nome resta un blocco di scena da escludere, e i controlli per il Compiler lo segnalano.
+  - **Solo riferimento**: un aiuto per orientarti, escluso («Exclude … the simple 3D blocks»), e i
+    suoi movimenti non vengono descritti.
+  Nel prompt Compiler gli oggetti di scena compaiono solo se la guida porta anche le figure, e i loro
+  movimenti non si descrivono (il Compiler trasferisce solo camera e soggetti associati): un oggetto
+  di scena che si muove, come un'auto di passaggio, va segnato come Soggetto per trasferirne il moto.
+  Nei progetti salvati prima di questa versione le forme con un nome e senza la vecchia casella
+  diventano *Solo riferimento*.
+  > **Attenzione:** le mesh importate da Blender funzionano allo stesso modo; senza nome restano la
+  > planimetria della scena. Se sostituisci una forma (es. il parallelepipedo dell'auto) con un
+  > modello importato, reimposta ruolo e nome sul nuovo oggetto.
+  Sotto il prompt, i **controlli per il Compiler** segnalano figure con la stessa etichetta, nomi
+  con caratteri vietati, figure che si somigliano e riprese più corte dei 4 s minimi di un cut.
 - **Prompt per Ref2VA (esempio)**, richiuso sotto il primo: pezzi con le etichette
   `subject_definitions`, `retention_analysis` e `detailed_description`, con i segnaposto che imposti
   (di base `<Subject 1>` e `<Video 1>`).
@@ -188,10 +202,9 @@ app/                  l'applicazione Stage (Vite + TypeScript + React + Three.js
   src/export/         codifica MP4 (WebCodecs + mp4-muxer), generatore di prompt, salvataggio file
   src/ui/             pannello, timeline, finestra di export, barra del progetto
   src/i18n.ts         testi in italiano e inglese
-prototipo-fase0/      il primo prototipo in una sola pagina, usato per validare l'idea con H3
 Start-Stage.bat       avvio per Windows
 Start-Stage.command   avvio per macOS
-PIANO.md              piano e diario di sviluppo
+CHANGELOG.md          modifiche per versione
 ```
 
 ## Sviluppo
@@ -208,11 +221,11 @@ Ogni push su `main` viene compilato e pubblicato su GitHub Pages da
 
 ## Prossimi sviluppi
 
-In programma (vedi [PIANO.md](PIANO.md) e [CHANGELOG.md](CHANGELOG.md)):
+In programma (le modifiche fatte finora sono in [CHANGELOG.md](CHANGELOG.md)):
 
 1. Maniglie spline (Bézier) sui percorsi della camera e degli oggetti.
 2. Camminata ciclica del manichino (gambe e braccia articolate).
-3. Export di immagini, legenda dei tasti a scomparsa, scorciatoie per gli oggetti della scena,
+3. Un'immagine per keyframe, legenda dei tasti a scomparsa, scorciatoie per gli oggetti della scena,
    libreria dei movimenti, preset dolly zoom.
 4. Fino a tre soggetti con nomi, colori e pose pronte (solo se i test ne mostrano l'utilità).
 

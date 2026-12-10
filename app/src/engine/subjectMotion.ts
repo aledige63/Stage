@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { subjectObject, type AppState, type CameraState, type FollowMode, type ObjectKey, type ObjectPose, type SceneObject, type SubjectPose, type Vec3 } from '../store';
+import { MANNEQUIN_HEIGHT, objectHeight, subjectObject, type AppState, type CameraState, type FollowMode, type ObjectKey, type ObjectPose, type SceneObject, type SubjectPose, type Vec3 } from '../store';
 import { EASE, evaluate } from './interpolation';
+import { posePoints, unposePoint, type MannequinPose } from './pose';
 
 // Movimento degli oggetti nel tempo (ognuno con la sua timeline) e camera che, se agganciata,
 // resta puntata su un punto del soggetto principale.
@@ -34,17 +35,50 @@ export function objectAt(o: SceneObject, t: number): ObjectPose {
 /** Posa mostrata ora: quella spostata a mano non ancora salvata, oppure quella della timeline. */
 export const currentPose = (s: AppState, o: SceneObject): ObjectPose => s.pendingPoses[o.id] ?? objectAt(o, s.time);
 
-const toSubject = (p: ObjectPose): SubjectPose => ({ pos: p.pos, yaw: p.rot[1] });
+/** Posa del corpo del manichino al tempo t (per ora fissa; con le pose animate verrà dai keyframe). */
+export const bodyPoseAt = (o: SceneObject, _t: number): MannequinPose | undefined => (o.kind === 'manichino' ? o.pose : undefined);
+
+/**
+ * Punti nel riferimento dell'oggetto (metri, prima della rotazione) spostati dalla posa del manichino:
+ * per un manichino in piedi o per gli altri oggetti restano dove sono.
+ */
+export function bodyLocal(o: SceneObject, t: number, pts: Vec3[]): Vec3[] {
+  const pose = bodyPoseAt(o, t);
+  if (!pose) return pts;
+  const k = objectHeight(o) / MANNEQUIN_HEIGHT;
+  return posePoints(pose, pts.map(p => p.map(x => x / k) as Vec3)).map(p => p.map(x => x * k) as Vec3);
+}
+
+/** Gli stessi punti nel mondo, con la posizione e la rotazione dell'oggetto al tempo t. */
+export function bodyWorld(o: SceneObject, t: number, pts: Vec3[]): THREE.Vector3[] {
+  const p = objectAt(o, t);
+  return bodyLocal(o, t, pts).map(q => new THREE.Vector3(...q).applyAxisAngle(UP, p.rot[1] * DEG).add(new THREE.Vector3(...p.pos)));
+}
+
+/** Altezza della sommità della testa con la posa, rispetto ai piedi (in piedi = altezza del manichino). */
+export const headTop = (o: SceneObject, t: number) => bodyLocal(o, t, [[0, objectHeight(o), 0]])[0][1];
+
+/** Scala delle inquadrature rapide e dei preset: segue la testa del soggetto (più bassa se accovacciato). */
+export function posedSubjectScale(s: AppState, t = s.time): number {
+  const o = subjectObject(s);
+  if (!o) return 1;
+  return (o.kind === 'manichino' ? headTop(o, t) : objectHeight(o)) / MANNEQUIN_HEIGHT;
+}
+
+function toSubject(p: ObjectPose, o?: SceneObject, t = 0): SubjectPose {
+  const pose = o ? bodyPoseAt(o, t) : undefined;
+  return { pos: p.pos, yaw: p.rot[1], ...(pose && o ? { body: { pose, k: objectHeight(o) / MANNEQUIN_HEIGHT } } : {}) };
+}
 
 /** Soggetto principale al tempo t (null se non c'è). */
 export function subjectAt(s: AppState, t: number): SubjectPose | null {
   const o = subjectObject(s);
-  return o ? toSubject(objectAt(o, t)) : null;
+  return o ? toSubject(objectAt(o, t), o, t) : null;
 }
 
 export function currentSubject(s: AppState): SubjectPose | null {
   const o = subjectObject(s);
-  return o ? toSubject(currentPose(s, o)) : null;
+  return o ? toSubject(currentPose(s, o), o, s.time) : null;
 }
 
 /** Oggetto a cui è agganciato il target: quello scelto o, di base, il soggetto principale. */
@@ -55,17 +89,20 @@ export function lockTarget(s: AppState): SceneObject | null {
 
 function targetAt(s: AppState, t: number): SubjectPose | null {
   const o = lockTarget(s);
-  return o ? toSubject(objectAt(o, t)) : null;
+  return o ? toSubject(objectAt(o, t), o, t) : null;
 }
 
 function currentTarget(s: AppState): SubjectPose | null {
   const o = lockTarget(s);
-  return o ? toSubject(currentPose(s, o)) : null;
+  return o ? toSubject(currentPose(s, o), o, s.time) : null;
 }
 
 /** Punto agganciato, nel mondo: l'offset ruota con l'oggetto. */
 export function lockPoint(s: AppState, pose: SubjectPose): Vec3 {
-  const o = new THREE.Vector3(...s.lock.offset).applyAxisAngle(UP, pose.yaw * DEG);
+  // su un manichino in posa il punto segue la parte del corpo (la testa se si china, ...)
+  const b = pose.body;
+  const local = b ? posePoints(b.pose, [s.lock.offset.map(x => x / b.k) as Vec3])[0].map(x => x * b.k) as Vec3 : s.lock.offset;
+  const o = new THREE.Vector3(...local).applyAxisAngle(UP, pose.yaw * DEG);
   return [pose.pos[0] + o.x, pose.pos[1] + o.y, pose.pos[2] + o.z];
 }
 
@@ -135,7 +172,11 @@ export function lockOffsetFor(s: AppState, p: Vec3): Vec3 | null {
   const pose = currentTarget(s);
   if (!pose) return null;
   const d = new THREE.Vector3(p[0] - pose.pos[0], p[1] - pose.pos[1], p[2] - pose.pos[2]).applyAxisAngle(UP, -pose.yaw * DEG);
-  return [d.x, d.y, d.z];
+  const b = pose.body;
+  if (!b) return [d.x, d.y, d.z];
+  // riportato sul manichino in piedi, sulla stessa parte del corpo del punto di prima
+  const k = b.k;
+  return unposePoint(b.pose, [d.x / k, d.y / k, d.z / k], s.lock.offset.map(x => x / k) as Vec3).map(x => x * k) as Vec3;
 }
 
 /** Punti del percorso di un oggetto, per la vista regia. */

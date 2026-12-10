@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { applyToCamera } from '../engine/cameraOps';
 import { panDelta } from '../engine/interpolation';
-import { isMannequin, objectHeight, objectSize, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type SceneObject, type StyleState } from '../store';
-import { baseCameraAt, cameraAt, followMode, lockTarget, objectAt, objectMoves, subjectAt, toBaseAt } from '../engine/subjectMotion';
+import { isMannequin, objectHeight, objectSize, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type ObjectRole, type SceneObject, type StyleState, type Vec3 } from '../store';
+import { describePose, poseMatters, postureOf, type Posture } from '../engine/poseText';
+import { baseCameraAt, bodyWorld, cameraAt, followMode, headTop, lockTarget, objectAt, objectMoves, subjectAt, toBaseAt } from '../engine/subjectMotion';
 
 // Descrive in inglese il movimento della timeline, tratto per tratto, per accompagnare
 // il video guida in MiniMax H3. Tre versioni: quella originale, da usare così com'è; quella per il
@@ -50,7 +51,7 @@ function sideDesc(c: CameraState, s: Subject, w: Wording) {
   const abs = Math.abs(a);
   if (abs < 20) return 'from the front';
   if (abs > 160) return 'from behind';
-  const owner = w.compact ? `${w.subject}'s` : "the subject's";
+  const owner = `${w.subject}'s`;
   const side = a > 0 ? `${owner} left` : `${owner} right`;
   return abs < 65 ? `three-quarter view from ${side}` : `profile view from ${side}`;
 }
@@ -164,6 +165,73 @@ function guideText(s: AppState) {
 
 const SCENE_LINE = 'The simple 3D blocks in the reference video only mark the layout of the environment and must not appear literally.';
 
+const SUPPORT_VERB: Record<Exclude<Posture, 'standing'>, string> = {
+  seated: 'sitting on', sittingFloor: 'sitting on', kneeling: 'kneeling on', crouching: 'crouching on', lying: 'lying on',
+};
+
+/**
+ * Su cosa poggia un manichino seduto, sdraiato, in ginocchio…: la forma sotto il bacino, con la cima
+ * poco sotto di lui (fra 30 cm sotto e 10 cm sopra) e il bacino dentro la sua base (±10 cm).
+ * null se è in piedi o se poggia sul pavimento.
+ */
+export function supportOf(s: AppState, o: SceneObject, t = 0): SceneObject | null {
+  if (!isMannequin(o) || postureOf(o.pose) === 'standing') return null;
+  const hip = bodyWorld(o, t, [[0, (0.95 * objectHeight(o)) / 1.8, 0]])[0];
+  for (const x of s.objects) {
+    if (x === o || x.hidden || isMannequin(x)) continue;
+    const p = objectAt(x, t);
+    const d = objectSize(x, p.scale);
+    if (!d) continue;
+    const top = p.pos[1] + d[1] / 2;
+    if (hip.y < top - 0.1 || hip.y > top + 0.3) continue;
+    // il bacino nella base della forma, nel suo riferimento (solo la rotazione attorno all'asse verticale)
+    const a = (-p.rot[1] * Math.PI) / 180;
+    const dx = hip.x - p.pos[0];
+    const dz = hip.z - p.pos[2];
+    const lx = dx * Math.cos(a) + dz * Math.sin(a);
+    const lz = -dx * Math.sin(a) + dz * Math.cos(a);
+    if (Math.abs(lx) <= d[0] / 2 + 0.1 && Math.abs(lz) <= d[2] / 2 + 0.1) return x;
+  }
+  return null;
+}
+
+/**
+ * La posa di un manichino in parole, con ciò su cui poggia se è un oggetto di scena o un soggetto
+ * ("…, sitting on the sofa"); '' se la posa non conta (in piedi a riposo) e non poggia su nulla.
+ */
+export function poseSentence(s: AppState, o: SceneObject, name: (x: SceneObject) => string): string {
+  const sup = supportOf(s, o);
+  const usable = sup && (isNamedProp(sup) || roleOf(sup) === 'subject') ? sup : null;
+  if (!poseMatters(o.pose) && !usable) return '';
+  const verb = SUPPORT_VERB[postureOf(o.pose) as Exclude<Posture, 'standing'>];
+  return `${describePose(o.pose)}${usable && verb ? `, ${verb} ${name(usable)}` : ''}`;
+}
+
+/** Righe sulla posa dei manichini per Originale e Ref2VA. */
+function poseLines(s: AppState, wording: Wording): string[] {
+  // come movementLines: il nome dato al soggetto principale vale al posto di "the subject"
+  const given = subjectObject(s)?.label?.trim();
+  const w: Wording = given ? { ...wording, subject: given } : wording;
+  return s.objects.filter(o => isMannequin(o) && !o.hidden).flatMap(o => {
+    const p = poseSentence(s, o, x => objectName(s, x, w));
+    return p ? [`${CAP(objectName(s, o, w))} keeps a static pose for the whole shot: ${p}.`] : [];
+  });
+}
+
+/** La forma come si chiama in Originale e Ref2VA: "the red cube", "the Evoque". */
+function solidName(o: SceneObject) {
+  return o.kind === 'importato' ? `the ${o.name}` : `the ${COLOR_EN[o.color ?? 'grigio']} ${KIND_EN[o.kind as Exclude<ObjectKind, 'importato'>]}`;
+}
+
+/** Righe sulla scena per Originale e Ref2VA: cosa rappresentano gli oggetti di scena, poi i blocchi da non riprodurre. */
+function sceneLines(s: AppState): string[] {
+  const shapes = s.objects.filter(o => !o.hidden && !isMannequin(o));
+  const props = shapes.filter(isNamedProp);
+  const lines = props.map(o => propLine(solidName(o), o));
+  if (shapes.length > props.length) lines.push(props.length ? SCENE_LINE.replace('The simple', 'The other simple') : SCENE_LINE);
+  return lines;
+}
+
 const COLOR_EN: Record<ColorId, string> = {
   grigio: 'gray', bianco: 'white', nero: 'black', rosso: 'red', blu: 'blue', giallo: 'yellow', verde: 'green', arancio: 'orange',
 };
@@ -171,10 +239,61 @@ const KIND_EN: Record<Exclude<ObjectKind, 'importato'>, string> = {
   manichino: 'figure', cubo: 'cube', sfera: 'sphere', cilindro: 'cylinder', pannello: 'panel',
 };
 
+/** Ruolo di una forma: i manichini sono sempre personaggi; per le altre il predefinito è "oggetto di scena". */
+export function roleOf(o: SceneObject): ObjectRole | 'character' {
+  return isMannequin(o) ? 'character' : o.role ?? 'prop';
+}
+
+/**
+ * Oggetto di scena con un nome: rappresenta quella cosa nella scena finale ("car", "dining table").
+ * Senza nome non si sa cosa sia, e resta un blocco da non riprodurre.
+ */
+export const isNamedProp = (o: SceneObject) => roleOf(o) === 'prop' && !!o.label?.trim();
+
+/** "car" → "the car", "a red car" → "the red car", "Evoque" → "Evoque" (nome proprio). */
+function propRef(name: string) {
+  const n = name.trim().replace(/^(a|an|the)\s+/i, '');
+  return /^[A-Z0-9]/.test(n) ? n : `the ${n}`;
+}
+
+/** "car" → "a car", "armchair" → "an armchair", "the car" e "Evoque" restano come sono. */
+function propIndef(name: string) {
+  const n = name.trim();
+  if (/^(a|an|the)\s/i.test(n) || /^[A-Z0-9]/.test(n)) return n;
+  return /^[aeiou]/i.test(n) ? `an ${n}` : `a ${n}`;
+}
+
+/** Misure di una forma che sta per qualcosa ("about 4.4 m long, 1.8 m wide and 1.5 m tall"), o ''. */
+function sizeText(o: SceneObject): string {
+  const d = objectSize(o, objectAt(o, 0).scale);
+  if (!d) return '';
+  const [long, wide] = d[0] >= d[2] ? [d[0], d[2]] : [d[2], d[0]];
+  // sotto il metro due decimali: un oggetto piccolo non deve risultare "0.0 m"
+  const m = (x: number) => (x < 1 ? x.toFixed(2) : x.toFixed(1));
+  return `about ${m(long)} m long, ${m(wide)} m wide and ${m(d[1])} m tall`;
+}
+
+/**
+ * Frase per un oggetto di scena: "The red box represents a car in the final scene (…). Replace it with
+ * the intended car, consistent with the scene's visual style; do not reproduce the red box."
+ * Niente "real": lo stile (realistico o no) lo danno gli altri riferimenti.
+ */
+function propLine(shape: string, o: SceneObject): string {
+  const what = propIndef(o.label!);
+  const size = sizeText(o);
+  const intended = what.replace(/^(a|an|the) (.*)$/i, (_m, _a, rest: string) => `the intended ${rest}`);
+  return `${CAP(shape)} represents ${what} in the final scene${size ? ` (${size})` : ''}. Replace it with ${intended}, consistent with the scene's visual style; do not reproduce ${shape}.`;
+}
+
+/** Oggetti di scena visibili con lo stesso nome di o (due "car"): allora il nome si accompagna alla sagoma. */
+const propTwins = (s: AppState, o: SceneObject) =>
+  s.objects.filter(x => x !== o && !x.hidden && isNamedProp(x) && x.label!.trim().toLowerCase() === o.label!.trim().toLowerCase()).length > 0;
+
 /** Come il prompt chiama un oggetto: il soggetto principale, oppure per colore e forma ("the red cube"). */
 function objectName(s: AppState, o: SceneObject, w: Wording) {
   if (o.id === s.subjectId) return w.subject;
-  // il nome scelto dall'utente vale così com'è
+  // un oggetto di scena si chiama per quello che è ("the car"); gli altri nomi valgono così come sono
+  if (isNamedProp(o)) return propTwins(s, o) ? `${propRef(o.label!)} (${solidName(o)})` : propRef(o.label!);
   if (o.label?.trim()) return o.label.trim();
   if (o.kind === 'importato') return `the ${o.name}`;
   return `the ${COLOR_EN[o.color ?? 'grigio']} ${KIND_EN[o.kind]}`;
@@ -183,7 +302,10 @@ function objectName(s: AppState, o: SceneObject, w: Wording) {
 /** Il soggetto al tempo t, con il punto di riferimento all'altezza della testa; null senza soggetto. */
 function subjectInfo(s: AppState, t: number): Subject | null {
   const p = subjectAt(s, t);
-  return p && { pos: new THREE.Vector3(p.pos[0], p.pos[1] + subjectHeight(s), p.pos[2]), facing: p.yaw };
+  const o = subjectObject(s);
+  // altezza della testa con la posa: un soggetto accovacciato ha la testa più in basso
+  const h = o && isMannequin(o) ? headTop(o, t) : subjectHeight(s);
+  return p && { pos: new THREE.Vector3(p.pos[0], p.pos[1] + h, p.pos[2]), facing: p.yaw };
 }
 
 // ---------------------------------------------------------------------------
@@ -202,10 +324,11 @@ function probePoints(o: SceneObject, t: number): THREE.Vector3[] {
   const half = isMannequin(o) ? 0.2 : Math.max(pose.scale[0], pose.scale[2]) / 2;
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(probeCam.quaternion).setY(0).normalize().multiplyScalar(half);
   const out: THREE.Vector3[] = [];
-  for (const k of [0.05, 0.5, 0.95]) {
-    const p = base.clone().setY(base.y + y0 + h * k);
-    out.push(p, p.clone().add(right), p.clone().sub(right));
-  }
+  // i punti del manichino seguono la posa (piedi, bacino, testa dove sono davvero)
+  const centers = isMannequin(o)
+    ? bodyWorld(o, t, [0.05, 0.5, 0.95].map(k => [0, h * k, 0] as Vec3))
+    : [0.05, 0.5, 0.95].map(k => base.clone().setY(base.y + y0 + h * k));
+  for (const p of centers) out.push(p, p.clone().add(right), p.clone().sub(right));
   return out;
 }
 
@@ -248,9 +371,24 @@ function frameCrop(o: SceneObject, c: CameraState, t: number, aspect: number): C
   let yLow = 0;
   let yHigh = 0;
   const N = 40;
-  for (let i = 0; i <= N; i++) {
-    const k = i / N;
-    const q = new THREE.Vector3(pose.pos[0], pose.pos[1] + y0 + h * k, pose.pos[2]).project(probeCam);
+  // k = altezza sul corpo in piedi (0 piedi, 1 testa): per il manichino i punti seguono la posa,
+  // sotto il bacino uno per gamba; così "dalle ginocchia in su" resta tale anche da accovacciato
+  const ks = Array.from({ length: N + 1 }, (_, i) => i / N);
+  const pts: { k: number; p: THREE.Vector3 }[] = [];
+  if (isMannequin(o)) {
+    const hip = 0.5;
+    const local: { k: number; p: Vec3 }[] = [];
+    for (const k of ks) {
+      if (k < hip) for (const x of [-0.1, 0.1]) local.push({ k, p: [x * h / 1.8, h * k, 0] });
+      else local.push({ k, p: [0, h * k, 0] });
+    }
+    const world = bodyWorld(o, t, local.map(l => l.p));
+    local.forEach((l, i) => pts.push({ k: l.k, p: world[i] }));
+  } else {
+    for (const k of ks) pts.push({ k, p: new THREE.Vector3(pose.pos[0], pose.pos[1] + y0 + h * k, pose.pos[2]) });
+  }
+  for (const { k, p } of pts) {
+    const q = p.clone().project(probeCam);
     if (q.z >= 1 || Math.abs(q.x) > 1 || Math.abs(q.y) > 1) continue;
     if (k < low) { low = k; yLow = q.y; }
     if (k > high) { high = k; yHigh = q.y; }
@@ -398,7 +536,9 @@ function movementLines(s: AppState, wording: Wording): string[] {
   const aspect = s.aspect === '16:9' ? 16 / 9 : 9 / 16;
   const subject = subjectObject(s);
   // senza soggetto le frasi sulla camera parlano del centro della scena
-  const w: Wording = subject ? wording : { ...wording, subject: 'the center of the scene' };
+  // il nome dato in Stage vale così com'è scritto (es. "Subject 1"), anche al posto del segnaposto di Ref2VA
+  const given = subject?.label?.trim();
+  const w: Wording = subject ? (given ? { ...wording, subject: given } : wording) : { ...wording, subject: 'the center of the scene' };
   // camere come appaiono davvero, con l'eventuale aggancio al soggetto
   const keys = s.keyframes.map(k => ({ ...k, camera: cameraAt(s, k.time) }));
   const first = keys[0]?.camera ?? cameraAt(s, 0);
@@ -428,7 +568,8 @@ function movementLines(s: AppState, wording: Wording): string[] {
   if (fol) {
     for (const e of followEvents(s, fol, objectName(s, fol, w), w)) events.push({ t: e.t, order: 0, text: e.text });
   } else if (keys.length < 2) {
-    lines.push(targetMoving ? 'The camera body stays in place.' : 'Static locked-off camera, no movement.');
+    const shaky = s.handheld.enabled && s.handheld.intensity > 0;
+    lines.push(targetMoving || shaky ? 'The camera body stays in place.' : 'Static locked-off camera, no movement.');
   } else {
     if (keys[0].time > minGap) events.push({ t: 0, order: 0, text: `From 0.0s to ${keys[0].time.toFixed(1)}s the camera holds still.` });
     keys.slice(0, -1).forEach((k, i) => {
@@ -442,7 +583,7 @@ function movementLines(s: AppState, wording: Wording): string[] {
     if (last.time < s.duration - minGap) events.push({ t: last.time, order: 0, text: `From ${last.time.toFixed(1)}s to the end the camera holds still.` });
   }
   // prima il soggetto, poi gli altri oggetti animati
-  const moving = s.objects.filter(o => !o.hidden && objectMoves(o)).sort((a, b) => Number(b.id === s.subjectId) - Number(a.id === s.subjectId));
+  const moving = s.objects.filter(o => !o.hidden && roleOf(o) !== 'helper' && objectMoves(o)).sort((a, b) => Number(b.id === s.subjectId) - Number(a.id === s.subjectId));
   moving.forEach((o, rank) => {
     const k = o.keys!;
     const name = objectName(s, o, w);
@@ -480,20 +621,20 @@ function movementLines(s: AppState, wording: Wording): string[] {
     const amount = h.intensity < 0.3 ? 'subtle' : h.intensity < 0.65 ? 'noticeable' : 'strong';
     const pace = h.frequency < 0.7 ? 'slow, floating' : h.frequency > 1.6 ? 'quick, nervous' : 'natural';
     lines.push(`Handheld camera feel with ${amount}, ${pace} operator shake on top of the movement; cinematic.`);
-  } else {
+  } else if (fol || targetMoving || (keys.length >= 2 && keys.slice(0, -1).some(k => k.easing !== 'hold'))) {
+    // solo se la camera si muove: con la camera ferma la frase suggerirebbe un movimento
     lines.push('Smooth, stable, cinematic camera motion.');
   }
   return lines;
 }
 
-// oggetti di scena visibili (forme semplici o scena importata), esclusi i manichini
-const hasScene = (s: AppState) => s.objects.some(o => o.kind !== 'manichino' && !o.hidden);
 
 /** Versione originale, da usare direttamente nel modello video. */
 export function generatePrompt(s: AppState): string {
   const lines: string[] = [`Follow exactly the camera movement of the reference video; ${guideText(s)}.`];
-  if (hasScene(s)) lines.push(SCENE_LINE);
+  lines.push(...sceneLines(s));
   lines.push(`${s.aspect === '16:9' ? 'Horizontal 16:9' : 'Vertical 9:16'} framing, ${s.duration} seconds.`);
+  lines.push(...poseLines(s, ORIGINAL));
   lines.push(...movementLines(s, ORIGINAL));
   return lines.join('\n');
 }
@@ -506,7 +647,8 @@ export function generateRef2vaPrompt(s: AppState, tokens = DEFAULT_TOKENS): stri
   const video = tokens.video.trim() || DEFAULT_TOKENS.video;
   const w: Wording = { subject: tokens.subject.trim() || DEFAULT_TOKENS.subject, compact: true };
   const shot = [`Use only the camera movement from ${video}; ${guideText(s)}.`];
-  if (hasScene(s)) shot.push(SCENE_LINE);
+  shot.push(...sceneLines(s));
+  shot.push(...poseLines(s, w));
   shot.push(...movementLines(s, w));
   return [
     'subject_definitions:',
@@ -539,6 +681,32 @@ function angleAdj(c: CameraState) {
 }
 
 const GUIDE_SHAPE = { manichino: 'mannequin', cilindro: 'cylinder', blocco: 'block', nessuno: '' } as const;
+
+/** Figure da associare nel Compiler: i manichini (se si vedono nel video) e gli oggetti segnati come soggetto. */
+export function compilerFigures(s: AppState): SceneObject[] {
+  const shape = GUIDE_SHAPE[s.style.subject];
+  return s.objects.filter(o => !o.hidden && (isMannequin(o) ? !!shape : roleOf(o) === 'subject'));
+}
+
+/** Sagoma della figura nel video guida: "the red mannequin", "the white box", "the white Evoque blockout". */
+export function guideNameOf(s: AppState, o: SceneObject): string {
+  return isMannequin(o) ? `the ${COLOR_EN[o.color ?? 'grigio']} ${GUIDE_SHAPE[s.style.subject]}`
+    : o.kind === 'importato' ? importedGuideName(o, s.style.sceneLook) : `the ${COLOR_EN[o.color ?? 'grigio']} ${GUIDE_KIND[o.kind as keyof typeof GUIDE_KIND]}`;
+}
+
+/**
+ * Nome dato in Stage che entra nell'etichetta (es. "Subject 1"), con le virgolette doppie rese singole.
+ * Gli oggetti importati no: il loro nome è già quello della sagoma.
+ */
+export function givenNameOf(o: SceneObject): string {
+  return (o.kind !== 'importato' && o.label?.trim().replace(/"/g, "'")) || '';
+}
+
+/** Etichetta della figura (guide_label del pacchetto): `the red mannequin named "Subject 1"`. */
+export function guideLabelOf(s: AppState, o: SceneObject): string {
+  const n = givenNameOf(o);
+  return n ? `${guideNameOf(s, o)} named "${n}"` : guideNameOf(s, o);
+}
 
 /** Spostamento di una figura senza metri: direzioni come si vedono nel video guida. */
 function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: boolean, tracked = false): string {
@@ -591,76 +759,37 @@ function cameraMovingShare(s: AppState, t0: number, t1: number) {
 
 /**
  * Corpo narrativo per il campo "Prompt guida" del Compiler MiniMax: niente intestazioni di sezione,
- * niente <Subject n> / <Video n> (li assegna il Compiler), il manichino nominato per colore così si
- * può associare al personaggio del cut.
+ * niente <Subject n> / <Video n> (li assegna il Compiler), il manichino nominato per colore (e per nome,
+ * se l'utente gliel'ha dato) così si può associare al personaggio del cut.
  */
-export function generateCompilerPrompt(s: AppState): string {
+/** Nomi, etichette e descrizione nel quadro delle figure: condivisi dal testo Video e dai testi Picture. */
+function compilerContext(s: AppState) {
   const aspect = s.aspect === '16:9' ? 16 / 9 : 9 / 16;
   const shape = GUIDE_SHAPE[s.style.subject];
-  // soggetti da associare nel Compiler: i manichini (se si vedono nel video) e gli oggetti segnati come soggetto
-  const figures = s.objects.filter(o => !o.hidden && (isMannequin(o) ? !!shape : !!o.mapped));
+  const figures = compilerFigures(s);
   const many = figures.length > 1;
   const allMann = figures.every(isMannequin);
   /** personaggio (manichino) o soggetto (auto, animale, oggetto...) */
   const noun = (o: SceneObject) => (isMannequin(o) ? 'character' : 'subject');
   const group = allMann ? 'characters' : 'subjects';
-  const guideName = (o: SceneObject) => isMannequin(o) ? `the ${COLOR_EN[o.color ?? 'grigio']} ${shape}`
-    : o.kind === 'importato' ? importedGuideName(o, s.style.sceneLook) : `the ${COLOR_EN[o.color ?? 'grigio']} ${GUIDE_KIND[o.kind as keyof typeof GUIDE_KIND]}`;
-  const charName = (o: SceneObject) => (many ? `the ${noun(o)} mapped to ${guideName(o)}` : `the mapped ${noun(o)}`);
-  // dopo la prima menzione basta "the character" se il manichino è l'unico personaggio
+  const guideName = (o: SceneObject) => guideNameOf(s, o);
+  // nome dato in Stage (es. "Subject 1"): entra nell'etichetta della figura, `the red mannequin named
+  // "Subject 1"` (guide_label del pacchetto per il Compiler). È un alias della sagoma, non un Subject del
+  // Compiler: l'associazione la sceglie l'utente. Gli oggetti importati no: il loro nome è già la sagoma.
+  const given = givenNameOf;
+  const label = (o: SceneObject) => guideLabelOf(s, o);
+  // con più figure, o con un nome, ogni menzione cita la sagoma così il Compiler la ritrova
+  const cite = many || figures.some(given);
+  const charName = (o: SceneObject) => (cite ? `the ${noun(o)} mapped to ${label(o)}` : `the mapped ${noun(o)}`);
+  // dopo la prima menzione basta "the character" se il manichino è l'unico personaggio e non ha nome
   const onlyChar = figures.filter(isMannequin).length === 1;
-  const short = (o: SceneObject) => (many && !(isMannequin(o) && onlyChar) ? `the ${noun(o)} of ${guideName(o)}` : `the ${noun(o)}`);
-  const figureMoves = figures.filter(objectMoves);
-  const keys = s.keyframes.map(k => ({ ...k, camera: cameraAt(s, k.time) }));
-  const fol = followed(s);
-  const keyMoves = keys.length >= 2 && keys.slice(0, -1).some(k => k.easing !== 'hold');
-  const camMoves = !!fol || keyMoves;
-  const first = keys[0]?.camera ?? cameraAt(s, 0);
-  const lines: string[] = [];
-  const mapped = many ? `mapped ${group}` : figures.length ? `mapped ${noun(figures[0])}` : '';
-
-  // ruolo della guida
-  if (figureMoves.length) {
-    lines.push(`Use the reference video as a combined guide for camera movement and the movement of the ${mapped}. Follow its timing, trajectory, changes of orientation and evolving framing.`);
-  } else if (figures.length) {
-    // nel Compiler non esiste un ruolo "camera + posizione": anche una figura ferma va associata
-    lines.push(`Use the reference video as a combined guide for camera movement and the ${mapped}. Follow its timing and evolving framing, and the ${many ? `${group}’ positions` : `${noun(figures[0])}’s position`} and orientation.`);
-  } else {
-    lines.push('Use the reference video as a guide for camera movement only. Follow its timing, trajectory and evolving framing.');
-  }
-
-  // associazione figura → soggetto, e cosa non va riprodotto
-  // (testo compatto: il campo guida del Compiler accetta al massimo COMPILER_LIMIT caratteri)
-  const blocks = s.objects.some(o => !o.hidden && !isMannequin(o) && !o.mapped);
-  if (figures.length) {
-    const what = figureMoves.length ? 'movement, position and orientation' : 'position and orientation';
-    const look = allMann ? 'identity, appearance, clothing' : 'identity, appearance';
-    // "The red mannequin and white box": l'articolo solo sul primo
-    const names = listOf(figures.map((o, i) => (i ? guideName(o).replace(/^the /, '') : guideName(o))), 'and');
-    lines.push(many
-      ? `${CAP(names)} represent their assigned ${group}' ${what}. Their ${look} and environment come from separate references.`
-      : `${CAP(names)} represents its assigned ${noun(figures[0])}'s ${what}. Its ${look} and environment come from separate references.`);
-    // la forma con il suo colore ("red mannequin", "blue box"), oppure il nome dell'oggetto importato
-    const shapes = [...new Set(figures.map(o => guideName(o).replace(/^the /, '')))];
-    // misure delle forme che stanno per un soggetto (un'auto...): danno a H3 la scala
-    const sizes = figures.filter(o => !isMannequin(o)).map(o => {
-      const d = objectSize(o, objectAt(o, 0).scale);
-      if (!d) return null;
-      const [long, wide] = d[0] >= d[2] ? [d[0], d[2]] : [d[2], d[0]];
-      return `${guideName(o)} is about ${long.toFixed(1)} m long, ${wide.toFixed(1)} m wide and ${d[1].toFixed(1)} m tall`;
-    }).filter((x): x is string => !!x);
-    if (sizes.length) lines[lines.length - 1] += ` ${sizes.map(x => CAP(x)).join('. ')}.`;
-    lines.push(`Render the assigned ${many ? group : noun(figures[0])}, not the ${listOf(shapes, 'or')} ${shapes.length > 1 || many ? 'shapes' : 'shape'}.`);
-  }
-  const grid = s.style.subject === 'nessuno' ? 'the floor grid and reference columns' : 'the floor grid';
-  lines.push(`Exclude ${grid}${blocks ? ' and the simple 3D blocks' : ''} and do not transfer the reference video's audio.${blocks && !figures.length ? ' The target environment comes from separate references.' : ''}`);
-  lines.push(`${/^(8|11|18)(\D|$)/.test(String(s.duration)) ? 'An' : 'A'} ${s.duration}-second continuous shot in ${s.aspect === '16:9' ? 'horizontal 16:9' : 'vertical 9:16'} framing, with no cuts.`);
-
+  const short = (o: SceneObject) => (cite && !(isMannequin(o) && onlyChar && !given(o)) ? `the ${noun(o)} of ${label(o)}` : `the ${noun(o)}`);
   // come appare un soggetto nell'inquadratura: misura del corpo per i manichini, posizione per gli altri
   const lens = (c: CameraState) => `${Math.round(c.focal)}mm lens`;
   const sideOf = (o: SceneObject, c: CameraState, t: number) => {
     const p = objectAt(o, t);
-    return sideDesc(c, { pos: v(p.pos).setY(p.pos[1] + objectHeight(o)), facing: p.rot[1] }, { subject: '@', compact: true }).replace("@'s", 'its');
+    const top = isMannequin(o) ? headTop(o, t) : objectHeight(o);
+    return sideDesc(c, { pos: v(p.pos).setY(p.pos[1] + top), facing: p.rot[1] }, { subject: '@', compact: true }).replace("@'s", 'its');
   };
   const looks = (o: SceneObject, c: CameraState, t: number, named: string): string | null => {
     if (isMannequin(o)) {
@@ -677,6 +806,63 @@ export function generateCompilerPrompt(s: AppState): string {
     return `${named || short(o)} ${box.whole ? 'fully visible' : 'partly visible'} ${where}${rel}`;
   };
 
+  return { aspect, shape, figures, many, allMann, noun, group, guideName, given, label, cite, charName, short, lens, looks };
+}
+
+export function generateCompilerPrompt(s: AppState): string {
+  const { aspect, shape, figures, many, allMann, noun, group, guideName, label, charName, short, lens, looks } = compilerContext(s);
+  const figureMoves = figures.filter(objectMoves);
+  const keys = s.keyframes.map(k => ({ ...k, camera: cameraAt(s, k.time) }));
+  const fol = followed(s);
+  const keyMoves = keys.length >= 2 && keys.slice(0, -1).some(k => k.easing !== 'hold');
+  const camMoves = !!fol || keyMoves;
+  const first = keys[0]?.camera ?? cameraAt(s, 0);
+  const lines: string[] = [];
+  // camera a mano su una base ferma: non è un'immagine immobile, si dice "base"
+  const shaky = s.handheld.enabled && s.handheld.intensity > 0;
+  const still = shaky ? 'the camera base stays in place' : 'the camera remains stationary';
+  const mapped = many ? `the mapped ${group}` : figures.length ? charName(figures[0]) : '';
+
+  // ruolo della guida
+  if (figureMoves.length) {
+    lines.push(`Use the reference video as a combined guide for camera movement and the movement of ${mapped}. Follow its timing, trajectory, changes of orientation and evolving framing.`);
+  } else if (figures.length) {
+    // nel Compiler non esiste un ruolo "camera + posizione": anche una figura ferma va associata
+    const whose = `the ${many ? `${group}’ positions` : `${noun(figures[0])}’s position`}`;
+    lines.push(`Use the reference video as a combined guide for camera movement and ${mapped}. Follow its timing and evolving framing, and ${whose} and orientation.`);
+  } else {
+    lines.push('Use the reference video as a guide for camera movement only. Follow its timing, trajectory and evolving framing.');
+  }
+
+  // associazione figura → soggetto, e cosa non va riprodotto
+  // (testo compatto: il campo guida del Compiler accetta al massimo COMPILER_LIMIT caratteri)
+  // oggetti di scena con un nome: si dice cosa rappresentano; gli altri blocchi (e i riferimenti) non si riproducono
+  // con una guida "solo camera" (nessuna figura) il testo non impone nulla sulla scena: niente frasi sugli oggetti
+  const props = figures.length ? s.objects.filter(o => !o.hidden && isNamedProp(o)) : [];
+  const blocks = s.objects.some(o => !o.hidden && !isMannequin(o) && !figures.includes(o) && !props.includes(o));
+  if (figures.length) {
+    const what = figureMoves.length ? 'movement, position and orientation' : 'position and orientation';
+    const look = allMann ? 'identity, appearance, clothing' : 'identity, appearance';
+    // "The red mannequin and white box": l'articolo solo sul primo
+    const shapeNames = listOf(figures.map((o, i) => (i ? label(o).replace(/^the /, '') : label(o))), 'and');
+    lines.push(many
+      ? `${CAP(shapeNames)} represent their assigned ${group}' ${what}. Their ${look} and environment come from separate references.`
+      : `${CAP(shapeNames)} represents its assigned ${noun(figures[0])}'s ${what}. Its ${look} and environment come from separate references.`);
+    // la forma con il suo colore ("red mannequin", "blue box"), oppure il nome dell'oggetto importato
+    const shapes = [...new Set(figures.map(o => guideName(o).replace(/^the /, '')))];
+    // misure delle forme che stanno per un soggetto (un'auto...): danno a H3 la scala
+    const sizes = figures.filter(o => !isMannequin(o)).map(o => {
+      const d = sizeText(o);
+      return d ? `${guideName(o)} is ${d}` : null;
+    }).filter((x): x is string => !!x);
+    if (sizes.length) lines[lines.length - 1] += ` ${sizes.map(x => CAP(x)).join('. ')}.`;
+    lines.push(`Render the assigned ${many ? group : noun(figures[0])}, not the ${listOf(shapes, 'or')} ${shapes.length > 1 || many ? 'shapes' : 'shape'}.`);
+  }
+  for (const o of props) lines.push(propLine(guideName(o), o));
+  const grid = s.style.subject === 'nessuno' ? 'the floor grid and reference columns' : 'the floor grid';
+  lines.push(`Exclude ${grid}${blocks ? ` and the ${props.length ? 'other ' : ''}simple 3D blocks` : ''} and do not transfer the reference video's audio.${blocks && !figures.length ? ' The target environment comes from separate references.' : ''}`);
+  lines.push(`${/^(8|11|18)(\D|$)/.test(String(s.duration)) ? 'An' : 'A'} ${s.duration}-second continuous shot in ${s.aspect === '16:9' ? 'horizontal 16:9' : 'vertical 9:16'} framing, with no cuts.`);
+
   // inquadratura di partenza
   const startStill = fol ? !(fol.keys![0].time < 0.05 && fol.keys![0].easing !== 'hold')
     : !camMoves || keys[0].time > 0.05 || keys[0].easing === 'hold';
@@ -686,6 +872,11 @@ export function generateCompilerPrompt(s: AppState): string {
   const outside = figures.filter(o => !looks(o, first, 0, ''));
   if (outside.length) open += ` ${CAP(listOf(outside.map(charName), 'and'))} ${outside.length > 1 ? 'are' : 'is'} initially outside the frame.`;
   lines.push(open);
+  // la posa dei personaggi (ferma per tutta la ripresa: Stage non ha ancora pose animate) e ciò su cui poggiano
+  for (const o of figures.filter(isMannequin)) {
+    const p = poseSentence(s, o, x => (figures.includes(x) ? short(x) : objectName(s, x, ORIGINAL)));
+    if (p) lines.push(`${CAP(short(o))} keeps a static pose for the whole shot: ${p}.`);
+  }
 
   // eventi in ordine di tempo
   const events: { t: number; order: number; text: string }[] = [];
@@ -698,13 +889,13 @@ export function generateCompilerPrompt(s: AppState): string {
     const w: Wording = { subject: figures.includes(fol) ? short(fol) : objectName(s, fol, ORIGINAL), compact: true };
     for (const e of followEvents(s, fol, w.subject, w)) events.push({ t: e.t, order: 0, text: e.text });
   } else if (!camMoves) {
-    if (!s.lock.enabled || !figureMoves.length) events.push({ t: 0, order: 0, text: 'The camera remains stationary for the whole shot.' });
+    if (!s.lock.enabled || !figureMoves.length) events.push({ t: 0, order: 0, text: `${CAP(still)} for the whole shot.` });
   } else {
-    if (keys[0].time > 0.05) events.push({ t: 0, order: 0, text: `From 0.0s to ${fmt(keys[0].time)}s, the camera remains stationary.` });
+    if (keys[0].time > 0.05) events.push({ t: 0, order: 0, text: `From 0.0s to ${fmt(keys[0].time)}s, ${still}.` });
     keys.slice(0, -1).forEach((k, i) => {
       const next = keys[i + 1];
       if (k.easing === 'hold') {
-        events.push({ t: k.time, order: 0, text: `From ${fmt(k.time)}s to ${fmt(next.time)}s, the camera remains stationary.` });
+        events.push({ t: k.time, order: 0, text: `From ${fmt(k.time)}s to ${fmt(next.time)}s, ${still}.` });
         return;
       }
       const subj = subjectObject(s);
@@ -735,15 +926,8 @@ export function generateCompilerPrompt(s: AppState): string {
       events.push({ t: t0, order: 2 + rank, text: `From ${fmt(t0)}s onward, ${charName(o)} remains stationary in the scene${camGoing}.` });
     }
   });
-  // altre forme che si muovono ma non rappresentano un soggetto
-  s.objects.filter(o => !o.hidden && objectMoves(o) && !figures.includes(o)).forEach((o, rank) => {
-    const k = o.keys!;
-    const name = objectName(s, o, ORIGINAL);
-    for (let i = 0; i < k.length - 1; i++) {
-      const text = describeObjectSegment(s, name, k[i], k[i + 1]);
-      if (text) events.push({ t: k[i].time, order: 10 + rank, text: `From ${fmt(k[i].time)}s to ${fmt(k[i + 1].time)}s, ${text}.` });
-    }
-  });
+  // le forme che non sono figure non hanno movimenti descritti: il contratto v1 del Compiler trasferisce
+  // solo camera e figure associate (un oggetto di scena che si muove va segnato come Soggetto)
   // entrate e uscite dall'inquadratura
   if (camMoves || figureMoves.length) {
     for (const o of figures) {
@@ -757,9 +941,9 @@ export function generateCompilerPrompt(s: AppState): string {
   if (withCam.length) {
     const all = withCam.length === figureMoves.length && figureMoves.length === figures.length;
     const who = all ? (many ? `the ${group}` : `the ${noun(figures[0])}`) : listOf(withCam.map(short), 'and');
-    events.push({ t: camEnd, order: 0, text: `From ${fmt(camEnd)}s to ${fmt(s.duration)}s, ${all && !many ? 'both ' : ''}the camera and ${who} remain stationary.` });
+    events.push({ t: camEnd, order: 0, text: `From ${fmt(camEnd)}s to ${fmt(s.duration)}s, ${all && !many ? 'both ' : ''}${shaky ? 'the camera base' : 'the camera'} and ${who} remain stationary.` });
   } else if (camMoves && camEnd < end) {
-    events.push({ t: camEnd, order: 0, text: `From ${fmt(camEnd)}s to ${fmt(s.duration)}s, the camera remains stationary.` });
+    events.push({ t: camEnd, order: 0, text: `From ${fmt(camEnd)}s to ${fmt(s.duration)}s, ${still}.` });
   }
   events.sort((a, b) => a.t - b.t || a.order - b.order);
   lines.push(...events.map(e => e.text));
@@ -791,14 +975,15 @@ export function generateCompilerPrompt(s: AppState): string {
   if (h.enabled && h.intensity > 0) {
     const amount = h.intensity < 0.3 ? 'subtle' : h.intensity < 0.65 ? 'noticeable' : 'strong';
     const pace = h.frequency < 0.7 ? 'slow, floating' : h.frequency > 1.6 ? 'quick, nervous' : 'natural';
-    lines.push(`Handheld camera feel with ${amount}, ${pace} operator shake on top of the movement.`);
-  } else {
+    lines.push(`Handheld camera feel with ${amount}, ${pace} operator shake on top of ${camMoves ? 'the movement' : 'the fixed camera base'}.`);
+  } else if (camMoves) {
+    // solo se la camera si muove: con la camera ferma contraddirebbe "stationary"
     lines.push('Maintain smooth, stable camera movement.');
   }
   // facoltativa (con forme miste basta "Render the assigned…"): si toglie se il testo è troppo lungo
   if (figureMoves.length && allMann && shape === 'mannequin') {
-    const paths = figureMoves.length > 1 ? 'characters’ paths' : 'character’s path';
-    const extra = `Transfer the ${paths} and orientation without reproducing the ${shape}${many ? 's’' : '’s'} rigid mechanical appearance.`;
+    const paths = figureMoves.length > 1 ? 'the characters’ paths' : 'the character’s path';
+    const extra = `Transfer ${paths} and orientation without reproducing the ${shape}${many ? 's’' : '’s'} rigid mechanical appearance.`;
     if (lines.join('\n').length + extra.length + 1 <= COMPILER_LIMIT) lines.push(extra);
   }
   return lines.join('\n');
@@ -857,4 +1042,43 @@ function boxInFrame(o: SceneObject, c: CameraState, t: number, aspect: number) {
 
 function dutchText(c: CameraState) {
   return Math.abs(c.roll) > 3 ? `, ${Math.round(Math.abs(c.roll))}-degree dutch angle` : '';
+}
+
+/**
+ * Testo inglese per un'immagine guida (Picture del Compiler) con ruolo `composition_previz`: è un
+ * fotogramma del video guida con sagome semplici, da reinterpretare, non un vero frame anchor.
+ * initial/final dicono la fase (apertura o chiusura della ripresa); "frame" (questo frame) è un istante
+ * qualsiasi e non diventa apertura o chiusura. `time` = tempo della scena del fotogramma (stillFrame).
+ */
+export function generatePicturePrompt(s: AppState, kind: 'initial' | 'final' | 'frame', time: number): string {
+  const { figures, many, allMann, noun, group, guideName, label, charName, short, lens, looks } = compilerContext(s);
+  const lines: string[] = [];
+  const what = kind === 'initial' ? 'the opening frame of the shot' : kind === 'final' ? 'the closing frame of the shot' : `the frame at ${time.toFixed(2)} s of the shot`;
+  lines.push(`Use this image as a composition guide for ${what}. It is a simple 3D previsualization with stand-in shapes, not a finished frame: keep its framing, camera angle and lens${figures.length ? `, and the position, orientation and pose of ${many ? `the mapped ${group}` : charName(figures[0])}` : ''}.`);
+  if (figures.length) {
+    const look = allMann ? 'identity, appearance, clothing' : 'identity, appearance';
+    const shapeNames = listOf(figures.map((o, i) => (i ? label(o).replace(/^the /, '') : label(o))), 'and');
+    lines.push(many
+      ? `${CAP(shapeNames)} stand in for their assigned ${group}. Their ${look} and environment come from separate references.`
+      : `${CAP(shapeNames)} stands in for its assigned ${noun(figures[0])}. Its ${look} and environment come from separate references.`);
+    const shapes = [...new Set(figures.map(o => guideName(o).replace(/^the /, '')))];
+    lines.push(`Render the assigned ${many ? group : noun(figures[0])}, not the ${listOf(shapes, 'or')} ${shapes.length > 1 || many ? 'shapes' : 'shape'}.`);
+  }
+  const props = figures.length ? s.objects.filter(o => !o.hidden && isNamedProp(o)) : [];
+  const blocks = s.objects.some(o => !o.hidden && !isMannequin(o) && !figures.includes(o) && !props.includes(o));
+  for (const o of props) lines.push(propLine(guideName(o), o));
+  const grid = s.style.subject === 'nessuno' ? 'the floor grid and reference columns' : 'the floor grid';
+  lines.push(`Exclude ${grid}${blocks ? ` and the ${props.length ? 'other ' : ''}simple 3D blocks` : ''}.`);
+  // composizione nell'istante del fotogramma
+  const c = cameraAt(s, time);
+  const who = figures.map(o => looks(o, c, time, charName(o))).filter((x): x is string => !!x);
+  let frame = `${s.aspect === '16:9' ? 'Horizontal 16:9' : 'Vertical 9:16'} framing, ${/^[aeiou]/i.test(angleAdj(c)) ? 'an' : 'a'} ${angleAdj(c)}${dutchText(c)} view with a ${lens(c)}${who.length ? `: ${who.join('; ')}` : ''}.`;
+  const outside = figures.filter(o => !looks(o, c, time, ''));
+  if (outside.length) frame += ` ${CAP(listOf(outside.map(charName), 'and'))} ${outside.length > 1 ? 'are' : 'is'} not in this frame.`;
+  lines.push(frame);
+  for (const o of figures.filter(f => isMannequin(f) && !outside.includes(f))) {
+    const p = poseSentence(s, o, x => (figures.includes(x) ? short(x) : objectName(s, x, ORIGINAL)));
+    if (p) lines.push(`Pose of ${short(o)}: ${p}.`);
+  }
+  return lines.join('\n');
 }

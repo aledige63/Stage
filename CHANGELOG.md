@@ -1,10 +1,89 @@
 # Changelog
 
 All notable changes to Stage are listed here. Versions follow MAJOR.MINOR.PATCH.
-Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese; il diario di sviluppo in
-italiano è in [PIANO.md](PIANO.md)).
+Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 
 ## [Unreleased]
+
+## [0.10.50] — 2026-12-11
+
+### Changed
+- **Names given in Stage go into the prompts exactly as typed**, so a mannequin called "Subject 1" is
+  easy to find in MiniMax. In the Original and Ref2VA prompts the main subject's name replaces "the
+  subject" (and the Ref2VA placeholder). In the Compiler prompt the name is an alias of the shape, as
+  the Compiler expects: every mention reads `the red mannequin named "Subject 1"` ("The
+  red mannequin named "Subject 1" represents its assigned character's movement…", "the character
+  mapped to the red mannequin named "Subject 1""), and the Compiler still chooses which Subject it
+  becomes. Without a name nothing changes. Imported objects keep their name as the shape's name.
+
+### Added
+- **Mannequin pose**: the mannequin now has joints. In its properties, **Pose** has sliders for the
+  head (turn, look down, tilt), torso (bend forward, bend sideways, twist), each arm (raise forward,
+  raise sideways, twist, bend elbow) and each leg (raise forward, open sideways, bend knee), grouped
+  and collapsible; double-click a slider to set it back to 0. **Left → right** / **Right → left**
+  mirror one side onto the other, **Neutral pose** resets it. Feet stay on the floor: bending the
+  legs lowers the mannequin, so it can crouch or sit. The pose is saved in the project and shows in
+  the guide video; older projects open with the neutral pose.
+- **Ready poses** in the Pose section: standing, step, pointing, hands up, arms crossed, crouching,
+  kneeling, on one knee, sitting on the floor, lying on the back, face down or on the side. They only
+  set the sliders, which can be changed afterwards. New **Whole body** sliders lean the whole body
+  forward/back and sideways around the pelvis (up to lying down).
+- **Put on the floor** brings the mannequin back to height 0; a mannequin can no longer be moved
+  below the floor, and in every pose its lowest point rests on the grid without going through it.
+- **Dolly limit notice**: when the dolly cannot go further (it stops 30 cm from the target point), a
+  short notice over the camera view says so and suggests Pedestal or Crane to go lower.
+- The pose counts everywhere the body is measured: the shot size in the prompts ("framed from the
+  knees up") and the frame entries and exits use where the body really is, the locked target follows
+  the body part (the head goes down and forward when the mannequin crouches or bends), and quick
+  framings and presets frame the lower head of a crouching subject.
+
+- **Object roles**: every shape now says what it is in the final video. *Subject* (a figure to map in
+  the Compiler, as the old "Stands for a subject" box did), *Scene object* (the default: something in
+  the final scene, described by its name, e.g. a red box called "car" becomes "The red box represents
+  a car in the final scene (about 4.4 m long…). Replace it with the intended car, consistent with the
+  scene's visual style; do not reproduce the red box.") or *Reference only* (left out, movements not
+  described). Applies to the Original, Ref2VA and Compiler prompts. In the Compiler prompt scene
+  objects appear only when the guide also carries figures, and their movements are not described
+  (warning in the checks: make a moving object a Subject to transfer its movement). Two scene objects
+  with the same name are told apart by their shape ("the car (the red cube)"), with a warning.
+  Sizes under one metre keep two decimals. Older projects (file version 3 or earlier): shapes with the
+  old box ticked become Subjects, named unticked shapes become Reference only (no silent promotion),
+  unnamed ones stay unnamed scene objects, read as blocks to leave out. Project files are now version 4.
+- **Package for the Compiler (ZIP)**: Export → "Export package" saves one `.stage-compiler.zip` with
+  the guide video, initial and final images, their English texts, the Stage project (optional) and a
+  `manifest.json` (contract v1: timeline, camera, figures with initial and final state, guide roles,
+  file sizes and SHA-256). Everything comes from the same scene: if the scene changes during the
+  export, no package is saved. A hand-edited Compiler text is included and declared.
+- **PNG guide images**: Export → "Initial image", "Final image" and "This frame" save the matching
+  frame of the guide video (same renderer, camera, shake and resolution; "This frame" snaps to the
+  nearest video frame). A new **Picture text** for the Compiler describes the image as a composition
+  guide (stand-ins to reinterpret, not a finished frame), with its phase, framing, poses and scene
+  objects.
+- **Poses in words**: every prompt now describes a mannequin's pose in plain English when it matters,
+  e.g. "The character keeps a static pose for the whole shot: kneeling upright on both knees." Ready
+  poses have a fixed sentence; poses made with the sliders are described from the angles (posture,
+  torso, head, arms), on the mannequin's own left and right. A still "Walk" pose is described as a
+  static mid-stride pose, not as walking.
+- **"Sitting on a chair"** ready pose (arms lowered at the sides), and seats: a seated (or lying, kneeling…) mannequin resting on
+  a scene object says so ("…, sitting on the sofa"). If it rests on a block the prompts leave out, the
+  Compiler checks warn that the seat would disappear.
+- **Compiler checks** in the Export dialog, under the Compiler prompt: two figures with the same label
+  (e.g. two unnamed red mannequins, or names that differ only in case or quotes), names with line
+  breaks or `< > { }`, labels over 200 characters; warnings when figures share shape and color (names
+  are not visible in the video) and when the shot is shorter than the Compiler's 4-second cut.
+- **Project ID**: every project now has a permanent ID, kept across saves, renames and exports; older
+  projects get one when opened. It is groundwork for the Compiler package.
+
+### Fixed
+- **Static camera**: the Compiler and Original prompts no longer add "Maintain smooth, stable camera
+  movement" / "Smooth, stable, cinematic camera motion" when the camera does not move (found in the
+  first test package).
+- With a still camera and handheld shake on, the prompts no longer call the camera stationary or
+  locked off: they say the camera base stays in place, with the shake on top.
+- **Camera moves with a locked target**: with *Lock the target* on, the dolly, orbits and the other
+  camera moves in the camera view went toward the target saved before locking, not the locked
+  point, so the dolly could stop early or drift sideways; the *Distance* and tilt readouts measured
+  from that old point too. They now use the locked point.
 
 ## [0.10.0] — 2026-12-10
 
@@ -184,6 +263,7 @@ First numbered release.
 - Italian and English interface.
 - Windows and macOS launchers; online version on GitHub Pages.
 
+[0.10.50]: https://github.com/aledige63/Stage/releases/tag/v0.10.50
 [0.10.0]: https://github.com/aledige63/Stage/releases/tag/v0.10.0
 [0.6.0]: https://github.com/aledige63/Stage/releases/tag/v0.6.0
 [0.5.1]: https://github.com/aledige63/Stage/releases/tag/v0.5.1

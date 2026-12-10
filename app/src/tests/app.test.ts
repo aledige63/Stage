@@ -9,6 +9,8 @@ import { cameraAt, effectiveCamera, evaluatePose, lockOffsetFor, objectAt } from
 import { COMPILER_LIMIT, generateCompilerPrompt, generatePrompt, generateRef2vaPrompt } from '../export/prompt';
 import { newProject, validate } from '../project';
 import { clearHistory, redo, undo } from '../history';
+import { buildMannequin } from '../engine/mannequin';
+import { applyPose, cleanPose, mirrorPose, POSE_PRESET_IDS, POSE_PRESETS } from '../engine/pose';
 
 const mannequin = { id: MANNEQUIN_ID, kind: 'manichino' as const, name: 'Manichino', pos: [0, 0, 0] as Vec3, rot: [0, 0, 0] as Vec3, scale: [1, 1, 1] as Vec3, tone: 0.6, color: 'grigio' as const };
 
@@ -465,7 +467,7 @@ describe('soggetto che entra in campo (test H3 dell\'utente)', () => {
     ],
     camera: cam(1.55, 0.67),
     objects: [{
-      ...mannequin, color: 'rosso', height: 1.65, label: 'Anna', pos: [4.5, 0, -6.05], rot: [0, -54, 0],
+      ...mannequin, color: 'rosso', height: 1.65, pos: [4.5, 0, -6.05], rot: [0, -54, 0],
       keys: [
         { id: 'o1', time: 0, pos: [4.5, 0, -6.05], rot: [0, -54, 0], scale: [1, 1, 1], easing: 'linear' },
         { id: 'o2', time: 3, pos: [1.94, 0, -3.61], rot: [0, -47, 0], scale: [1, 1, 1], easing: 'linear' },
@@ -492,7 +494,7 @@ describe('soggetto che entra in campo (test H3 dell\'utente)', () => {
 
   it('la grandezza dell\'inquadratura dipende dalla distanza del soggetto, non del punto mirato', () => {
     setup();
-    // a fine movimento Anna è a circa 5,5 m: quasi intera (piedi fuori dal bordo), non primo piano
+    // a fine movimento il soggetto è a circa 5,5 m: quasi intera (piedi fuori dal bordo), non primo piano
     expect(generatePrompt(store.getState())).toMatch(/Final frame: medium full shot with the lower legs and feet extending beyond the bottom edge/);
   });
 
@@ -500,7 +502,8 @@ describe('soggetto che entra in campo (test H3 dell\'utente)', () => {
     setup();
     // un blocco di scena fermo, come l'"Auto" del test
     const st = store.getState();
-    setState({ objects: [...st.objects, { ...st.objects[0], id: 'auto', kind: 'cubo', keys: undefined, label: 'Auto', pos: [-2, 0.6, -2.8] }] });
+    // un blocco senza nome resta un blocco da non riprodurre
+    setState({ objects: [...st.objects, { ...st.objects[0], id: 'auto', kind: 'cubo', keys: undefined, label: undefined, pos: [-2, 0.6, -2.8] }] });
     const p = generateCompilerPrompt(store.getState());
     expect(p).toMatch(/^Use the reference video as a combined guide for camera movement and the movement of the mapped character\./);
     expect(p).toContain("The red mannequin represents its assigned character's movement, position and orientation.");
@@ -521,7 +524,7 @@ describe('soggetto che entra in campo (test H3 dell\'utente)', () => {
     setup();
     const st = store.getState();
     const box = { pos: [-2, 0.6, -7.86] as Vec3, rot: [0, 0, 0] as Vec3, scale: [2.37, 0.93, 3.88] as Vec3 };
-    setState({ objects: [...st.objects, { ...st.objects[0], ...box, id: 'auto', kind: 'cubo', color: 'bianco', label: 'Auto', mapped: true, height: undefined,
+    setState({ objects: [...st.objects, { ...st.objects[0], ...box, id: 'auto', kind: 'cubo', color: 'bianco', role: 'subject' as const, height: undefined,
       keys: [
         { id: 'c1', time: 0, ...box, easing: 'inout' },
         { id: 'c2', time: 4.4167, ...box, pos: [-2, 0.6, -3.09] as Vec3, easing: 'inout' },
@@ -531,7 +534,7 @@ describe('soggetto che entra in campo (test H3 dell\'utente)', () => {
     expect(p).toContain("The red mannequin and white box represent their assigned subjects' movement, position and orientation.");
     expect(p).toContain('Render the assigned subjects, not the red mannequin or white box shapes.');
     // misure dell'auto: 3,88 m di lunghezza (z), 2,37 di larghezza (x), 0,93 di altezza
-    expect(p).toContain('come from separate references. The white box is about 3.9 m long, 2.4 m wide and 0.9 m tall.');
+    expect(p).toContain('come from separate references. The white box is about 3.9 m long, 2.4 m wide and 0.93 m tall.');
     expect(p).toContain('Exclude the floor grid and do not transfer');
     expect(p).not.toMatch(/simple 3D blocks|Auto/);
     expect(p).toMatch(/From 0\.0s to 4\.4s, the subject mapped to the white box follows the reference trajectory, approaching the camera/);
@@ -542,6 +545,34 @@ describe('soggetto che entra in campo (test H3 dell\'utente)', () => {
     // a sinistra, non al centro (come nella clip)
     expect(p).toContain('The subject mapped to the white box remains partly visible on the left, to the left of the character, matching the reference.');
     expect(p.length).toBeLessThanOrEqual(COMPILER_LIMIT);
+  });
+
+  it('i nomi dati in Stage compaiono così come sono scritti in tutti i prompt', () => {
+    setup();
+    const st = store.getState();
+    const box = { pos: [-2, 0.6, -7.86] as Vec3, rot: [0, 0, 0] as Vec3, scale: [2.37, 0.93, 3.88] as Vec3 };
+    setState({ objects: [{ ...st.objects[0], label: 'Subject 1' }, { ...st.objects[0], ...box, id: 'auto', kind: 'cubo', color: 'bianco', label: 'Subject 2', role: 'subject' as const, height: undefined,
+      keys: [{ id: 'c1', time: 0, ...box, easing: 'inout' }, { id: 'c2', time: 4.4167, ...box, pos: [-2, 0.6, -3.09] as Vec3, easing: 'inout' }] }] });
+    const p = generatePrompt(store.getState());
+    expect(p).toContain('Subject 1 is not in frame yet.');
+    expect(p).toMatch(/profile view from Subject 1's left/);
+    expect(p).not.toMatch(/the subject/);
+    // il nome vince sul segnaposto di Ref2VA
+    expect(generateRef2vaPrompt(store.getState())).toMatch(/At \d\.\ds Subject 1 enters the frame/);
+    // nel Compiler il nome è un alias della sagoma: `the red mannequin named "Subject 1"` (guide_label)
+    const c = generateCompilerPrompt(store.getState());
+    expect(c).toMatch(/^Use the reference video as a combined guide for camera movement and the movement of the mapped subjects\./);
+    expect(c).toContain('The red mannequin named "Subject 1" and white box named "Subject 2" represent their assigned subjects\' movement, position and orientation.');
+    expect(c).toContain('Render the assigned subjects, not the red mannequin or white box shapes.');
+    expect(c).toMatch(/From 0\.0s to 4\.4s, the subject mapped to the white box named "Subject 2" follows the reference trajectory/);
+    expect(c).not.toMatch(/<Subject/);
+    // un solo personaggio con nome: ogni menzione cita la sagoma con il nome
+    setState({ objects: [store.getState().objects[0]] });
+    const one = generateCompilerPrompt(store.getState());
+    expect(one).toContain('The red mannequin named "Subject 1" represents its assigned character\'s movement, position and orientation.');
+    expect(one).toContain('Render the assigned character, not the red mannequin shape.');
+    expect(one).toMatch(/the character mapped to the red mannequin named "Subject 1"/);
+    expect(one).not.toMatch(/[^"]Subject 1[^"]/);
   });
 
   it('versione per il Compiler senza figure in movimento: solo camera', () => {
@@ -683,7 +714,7 @@ describe('campi numerici', () => {
 
 describe('oggetto importato nel prompt per il Compiler', () => {
   const car = {
-    ...mannequin, id: 'car', kind: 'importato' as const, name: 'Object_2', label: 'Range Rover', color: 'bianco' as const, mapped: true, source: 0, pos: [2, 0, 0] as Vec3,
+    ...mannequin, id: 'car', kind: 'importato' as const, name: 'Object_2', label: 'Range Rover', color: 'bianco' as const, role: 'subject' as const, source: 0, pos: [2, 0, 0] as Vec3,
     keys: [
       { id: 'k1', time: 0, pos: [2, 0, 0] as Vec3, rot: [0, 0, 0] as Vec3, scale: [1, 1, 1] as Vec3, easing: 'inout' as const },
       { id: 'k2', time: 4, pos: [2, 0, -6] as Vec3, rot: [0, 0, 0] as Vec3, scale: [1, 1, 1] as Vec3, easing: 'inout' as const },
@@ -730,5 +761,109 @@ describe('nuovo progetto', () => {
     expect(s.camera).toEqual(DEFAULT_CAMERA);
     expect(s.blenderScene).toBeNull();
     expect(s.dirty).toBe(false);
+  });
+});
+
+describe('posa del manichino', () => {
+  const rigOf = () => {
+    const g = buildMannequin(new THREE.MeshBasicMaterial());
+    return { g, rig: g.children.find(c => c.userData.part === 'manichino')! };
+  };
+  const lowest = (root: THREE.Object3D) => {
+    root.updateMatrixWorld(true);
+    return new THREE.Box3().setFromObject(root.children.find(c => c.userData.part === 'manichino')!, true).min.y;
+  };
+
+  it('in posa neutra il manichino è quello di sempre: piedi a terra, testa a 1,78 m', () => {
+    const { g, rig } = rigOf();
+    applyPose(rig, undefined);
+    expect(rig.position.y).toBeCloseTo(0, 3);
+    expect(lowest(g)).toBeCloseTo(0, 3);
+    g.updateMatrixWorld(true);
+    expect(new THREE.Box3().setFromObject(rig, true).max.y).toBeCloseTo(1.78, 2);
+  });
+
+  it('piegando le gambe si abbassa e i piedi restano a terra', () => {
+    const { g, rig } = rigOf();
+    applyPose(rig, { lLegForward: 90, lKnee: 90, rLegForward: 90, rKnee: 90 });
+    expect(rig.position.y).toBeLessThan(-0.3);
+    expect(lowest(g)).toBeCloseTo(0, 3);
+  });
+
+  it('il braccio sinistro alzato in avanti va verso +Z, aperto va verso +X', () => {
+    const { g, rig } = rigOf();
+    const hand = () => {
+      g.updateMatrixWorld(true);
+      let p = new THREE.Vector3();
+      rig.traverse(o => { if (o.userData.joint === 'lElbow') p = o.getWorldPosition(new THREE.Vector3()); });
+      return p;
+    };
+    applyPose(rig, { lArmForward: 90 });
+    expect(hand().z).toBeGreaterThan(0.2);
+    applyPose(rig, { lArmSide: 90 });
+    expect(hand().x).toBeGreaterThan(0.45);
+    applyPose(rig, { headTurn: 45 });
+    let visor = new THREE.Vector3();
+    g.updateMatrixWorld(true);
+    rig.traverse(o => { if (o.userData.joint === 'neck') visor = new THREE.Vector3(0, 0, 1).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion())); });
+    expect(visor.x).toBeGreaterThan(0.5);
+  });
+
+  it('accovacciato: l’aggancio segue la testa e l’inquadratura misura il corpo vero', () => {
+    const crouch = { lLegForward: 100, lKnee: 120, rLegForward: 100, rKnee: 120, torsoBend: 30 };
+    const shot = (pose?: typeof crouch) => {
+      setState({ objects: [{ ...mannequin, pose }], camera: { pos: [0, 1.35, 2.4], target: [0, 1.35, 0], roll: 0, focal: 35 }, lock: { enabled: true, offset: [0, 1.65, 0] } });
+      return { target: cameraAt(store.getState(), 0).target, prompt: generatePrompt(store.getState()), compiler: generateCompilerPrompt(store.getState()) };
+    };
+    const standing = shot();
+    expect(standing.target[1]).toBeCloseTo(1.65, 3);
+    expect(standing.prompt).toMatch(/Opening frame: medium shot of the subject/);
+    const low = shot(crouch);
+    expect(low.target[1]).toBeLessThan(1.25);
+    expect(low.target[2]).toBeGreaterThan(0.1);
+    expect(low.prompt).toMatch(/Opening frame: medium full shot of the subject framed from the knees up/);
+    expect(low.compiler).toMatch(/medium full shot of the mapped character, from the front, facing the camera, framed from the knees up/);
+  });
+
+  it('il punto agganciato spostato a mano su un manichino in posa resta dove lo si mette', () => {
+    setState({ objects: [{ ...mannequin, pose: { torsoBend: 40, headNod: 20 } }], lock: { enabled: true, offset: [0, 1.65, 0] } });
+    const p = cameraAt(store.getState(), 0).target;
+    const moved: Vec3 = [p[0] + 0.05, p[1] - 0.04, p[2]];
+    const off = lockOffsetFor(store.getState(), moved)!;
+    setState({ lock: { ...store.getState().lock, offset: off } });
+    const q = cameraAt(store.getState(), 0).target;
+    q.forEach((n, i) => expect(n).toBeCloseTo(moved[i], 4));
+  });
+
+  it('le pose pronte restano sul pavimento: sdraiato è lungo e basso', () => {
+    for (const id of POSE_PRESET_IDS) {
+      const { g, rig } = rigOf();
+      applyPose(rig, POSE_PRESETS[id]);
+      expect(lowest(g), id).toBeCloseTo(0, 3);
+      expect(cleanPose(POSE_PRESETS[id]), id).toEqual(id === 'standing' ? undefined : POSE_PRESETS[id]);
+    }
+    const { g, rig } = rigOf();
+    applyPose(rig, POSE_PRESETS.lieBack);
+    g.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(rig, true);
+    expect(box.max.y).toBeLessThan(0.45);
+    expect(box.max.z - box.min.z).toBeGreaterThan(1.5);
+  });
+
+  it('il manichino non scende sotto il pavimento', () => {
+    moveObject(MANNEQUIN_ID, { pos: [1, -0.5, 2] });
+    expect(store.getState().objects[0].pos).toEqual([1, 0, 2]);
+    moveObject(MANNEQUIN_ID, { pos: [1, 0.6, 2] });
+    expect(store.getState().objects[0].pos).toEqual([1, 0.6, 2]);
+  });
+
+  it('posa pulita, specchiata e caricata da un progetto', async () => {
+    expect(cleanPose({ lElbow: 400, foo: 3, headTurn: 0, rKnee: 'x' })).toEqual({ lElbow: 145 });
+    expect(cleanPose({})).toBeUndefined();
+    expect(mirrorPose({ lArmForward: 40, lElbow: 30, rKnee: 20 }, 'l')).toEqual({ lArmForward: 40, lElbow: 30, rArmForward: 40, rElbow: 30 });
+    const { openProject } = await import('../project');
+    const file = { format: 'stage-project', version: 3, savedAt: '', data: { objects: [{ ...mannequin, pose: { headNod: 30, bad: 9 } }], keyframes: [] } };
+    await openProject(new File([JSON.stringify(file)], 'p.stage.json'));
+    expect(store.getState().objects[0].pose).toEqual({ headNod: 30 });
   });
 });

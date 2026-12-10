@@ -149,13 +149,26 @@ The dialog shows three prompts:
   fits it into a larger prompt.
 - **Prompt for MiniMax Compiler**: only the narrative body, to paste into the Compiler's guide prompt
   field with the camera + Subject guide role. The mannequin is named by color (to map it to the
-  character of the cut), with no sections and no `<Subject 1>`/`<Video 1>` tokens. A simple shape
-  (say, a box for a car) becomes another subject to map if you tick "Stands for a subject in the
-  final video" in its properties.
-  > **Note:** this applies to meshes imported from Blender too, and the box starts **unticked**. If
-  > you replace a mapped shape (say, the car's box) with an imported model, tick the box again on the
-  > new object: otherwise the Compiler treats it as a set block to leave out ("Exclude … the simple
-  > 3D blocks") and maps it to no subject.
+  character of the cut), with no sections and no `<Subject 1>`/`<Video 1>` tokens.
+  Every other shape has a **role** in its properties ("In the final video it is"):
+  - **Subject**: a subject with its own reference (the hero car, an animal): it becomes another figure
+    to map, named by color, shape and name (`the white box named "Hero car"`).
+  - **Scene object** (default): something in the final scene, described by its name. Rename the shape
+    with what it stands for, in English: a red box called `car` becomes "The red box represents a car
+    in the final scene (about 4.4 m long…). Replace it with the intended car…; do not reproduce the red
+    box." Without a name it
+    stays a set block to leave out, and the Compiler checks warn about it.
+  - **Reference only**: a helper, left out ("Exclude … the simple 3D blocks"), and its movements are
+    not described.
+  In the Compiler prompt scene objects are mentioned only when the guide also carries the figures,
+  and their movements are not described (the Compiler transfers only the camera and mapped subjects):
+  a scene object that moves, like a passing car, must be a Subject to have its movement transferred.
+  Projects saved before this version keep their named, unticked shapes as *Reference only*.
+  > **Note:** meshes imported from Blender work the same way; without a name they stay the layout of
+  > the scene. If you replace a shape (say, the car's box) with an imported model, set the role and
+  > the name again on the new object.
+  Under the prompt, **Compiler checks** flag figures with the same label, names with forbidden
+  characters, figures that look the same, and shots shorter than the Compiler's 4-second cut.
 - **Ref2VA prompt (example)**, collapsed below it: pieces labeled `subject_definitions`,
   `retention_analysis` and `detailed_description`, using the placeholders you set (default
   `<Subject 1>` and `<Video 1>`).
@@ -185,10 +198,9 @@ app/                  the Stage application (Vite + TypeScript + React + Three.j
   src/export/         MP4 encoding (WebCodecs + mp4-muxer), prompt generator, file saving
   src/ui/             panel, timeline, export dialog, project bar
   src/i18n.ts         Italian / English texts
-prototipo-fase0/      the first single-page prototype used to validate the idea with H3
 Start-Stage.bat       Windows launcher
 Start-Stage.command   macOS launcher
-PIANO.md              development plan and log (in Italian)
+CHANGELOG.md          changes by version
 ```
 
 ## Development
@@ -205,11 +217,11 @@ Every push to `main` is built and published to GitHub Pages by
 
 ## Roadmap
 
-Planned next (see [PIANO.md](PIANO.md) and [CHANGELOG.md](CHANGELOG.md)):
+Planned next (changes so far are in [CHANGELOG.md](CHANGELOG.md)):
 
 1. Spline (Bézier) handles on the paths of the camera and of the objects.
 2. A walk cycle for the mannequin (articulated legs and arms).
-3. Still-image export, a toggleable shortcut legend, keyboard shortcuts for scene objects, a library
+3. One image per keyframe, a toggleable shortcut legend, keyboard shortcuts for scene objects, a library
    of saved moves, a dolly-zoom preset.
 4. Up to three subjects with names, colors and ready-made poses (only if tests show it helps).
 
