@@ -1,4 +1,4 @@
-import { DEFAULT_CAMERA, DEFAULT_LOCK, DEFAULT_MANNEQUIN, DEFAULT_STYLE, MANNEQUIN_ID, setState, store, type AppState, type ColorId, type ObjectKey, type SceneObject, type Vec3 } from './store';
+import { DEFAULT_CAMERA, INITIAL_STATE, DEFAULT_LOCK, DEFAULT_STYLE, MANNEQUIN_ID, setState, store, type AppState, type ColorId, type ObjectKey, type SceneObject, type Vec3 } from './store';
 import { pickSaveTarget, sanitizeFileName } from './export/files';
 import { t } from './i18n';
 import { clearHistory } from './history';
@@ -131,17 +131,14 @@ export async function openProject(file: File) {
   clearHistory();
 }
 
+/** Svuota la scena e riporta tutto il progetto (durata, formato, stile, camera a mano...) allo stato iniziale. */
 export function newProject() {
   setState({
+    ...Object.fromEntries(SAVED_KEYS.map(k => [k, INITIAL_STATE[k]])),
     projectName: t('project.defaultName'),
-    keyframes: [],
-    objects: [DEFAULT_MANNEQUIN],
-    subjectId: DEFAULT_MANNEQUIN.id,
-    blenderScene: null,
     selectedObjKey: null,
     pendingPoses: {},
-    lock: DEFAULT_LOCK,
-    camera: DEFAULT_CAMERA,
+    gizmo: 'translate',
     time: 0,
     playing: false,
     selectedId: null,

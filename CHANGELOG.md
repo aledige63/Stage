@@ -6,10 +6,13 @@ italiano è in [PIANO.md](PIANO.md)).
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-10
+
 ### Added
 - **Follow shots**: in the Camera panel, **Camera follows** makes the camera travel with an object
-  (the locked one, the main subject by default), keeping its distance: *Parallel* (it moves with the
-  object, like a tracking dolly alongside it) or *Behind* (it also turns when the object turns).
+  (the locked one, the main subject by default), keeping its distance: *Travels with the object* (from
+  any side: in front it pulls back as the object comes forward, beside it it tracks alongside) or
+  *Travels and turns with it* (it also turns when the object turns, e.g. from behind).
   Keyframes then store the camera relative to the object, so a push-in or an orbit happens around
   it while it walks; turning the follow on without keyframes keeps the current framing. The camera
   path in the director view shows the real path. The prompts say "the camera travels with the
@@ -29,18 +32,29 @@ italiano è in [PIANO.md](PIANO.md)).
   its size in meters (x × y × z), also for objects imported from Blender. The Compiler prompt gives
   the size of the shapes that stand for a subject ("The white box is about 3.9 m long, 2.4 m wide
   and 0.9 m tall"), so the model gets the scale of the car.
+- **New** now clears the scene and resets the whole project to its initial state, settings included
+  (duration, frame rate, format, style, handheld, overlays, lock and follow); the confirmation says
+  what will be lost.
 - **Number fields** no longer show the browser's up/down arrows, which in the narrow position,
   rotation and scale fields covered the value. Change a value by typing (a comma works as decimal
   point too), with the ↑/↓ keys (Shift for finer steps), or by dragging the axis letter (X, Y, Z)
   left or right.
 
 ### Fixed
+- **Dolly direction with a moving subject**: when the camera pulls back while the subject walks
+  toward it faster, the prompts said "dollies in toward the subject (physical push-in)", because
+  the direction came from the distance to the subject; H3 then pushed in. Now the direction comes
+  from the camera's own movement and the framing is said apart: "the camera physically dollies
+  backward, the subject getting closer and larger in frame". Shots with a still subject and follow
+  shots are unchanged.
 - **Rotating an object with the gizmo** past 90° around the vertical axis no longer flips the
   rotation fields to values like 180 / 80 / 180: the object keeps the angles it had (100°, 200°, …),
   and the animation between two keyframes no longer tumbles around the other axes.
 - **Imported objects in the Compiler prompt**: a Blender object marked as a subject is now called by
   the name given to it in Stage, as in the original and Ref2VA prompts, instead of its node name in
-  the GLB file (such as "Object_2").
+  the GLB file (such as "Object_2"). It is also called a blockout, with its color when the Blender scene
+  is shown in a single color ("the white Evoque blockout"), so the Compiler can tell it apart in the
+  guide video and does not take it for the real car.
 - **Typing in number fields**: emptying a field no longer puts a 0 back at once, so a value like
   −90 can be typed (fields for position, rotation, scale, camera height and duration).
 
@@ -170,6 +184,7 @@ First numbered release.
 - Italian and English interface.
 - Windows and macOS launchers; online version on GitHub Pages.
 
+[0.10.0]: https://github.com/aledige63/Stage/releases/tag/v0.10.0
 [0.6.0]: https://github.com/aledige63/Stage/releases/tag/v0.6.0
 [0.5.1]: https://github.com/aledige63/Stage/releases/tag/v0.5.1
 [0.5.0]: https://github.com/aledige63/Stage/releases/tag/v0.5.0

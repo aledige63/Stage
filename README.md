@@ -53,8 +53,8 @@ and scale cues without leaking into the result.
   curves as the camera). One object can be the **main subject**, used by quick framing, presets, the
   prompt. The camera target can optionally be locked to any object (head, chest or waist of a
   mannequin, or any point, also moved with the gizmo in the director view).
-- **Follow shots**: the camera can travel with an object, keeping its distance: in parallel (tracking
-  alongside it) or behind it (also turning when it turns). Keyframes then set how the framing changes
+- **Follow shots**: the camera can travel with an object, keeping its distance, from any side
+  (*Travels with the object*) or also turning when it turns (*Travels and turns with it*). Keyframes then set how the framing changes
   relative to the object, and the prompt describes the follow shot.
 - **Subject in the guide video**: mannequin, cylinder, block (position, size and facing only) or
   none (floor and reference columns only).
@@ -124,7 +124,8 @@ To animate an object, select it, press **Shift+Enter** (or the **●** button wi
 playhead, move the object and press it again. Each animated object gets its own track under the
 camera one. Optionally tick **Lock the target** in the Camera panel and pick an object (the main
 subject by default): the camera then stays aimed at the chosen point and follows it. In **Camera
-follows** choose *Parallel* or *Behind* to make the camera travel with that object. The prompt names
+follows** choose *Travels with the object* (from any side: in front, beside or behind) or *Travels
+and turns with it* to make the camera travel with that object. The prompt names
 the other objects by their name if you set one (type it in English, e.g. "the red car"), otherwise by
 color and shape ("the red cube moves 2.0 m to the right of the frame").
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { applyToCamera } from '../engine/cameraOps';
 import { panDelta } from '../engine/interpolation';
-import { isMannequin, objectHeight, objectSize, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type SceneObject } from '../store';
+import { isMannequin, objectHeight, objectSize, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type SceneObject, type StyleState } from '../store';
 import { baseCameraAt, cameraAt, followMode, lockTarget, objectAt, objectMoves, subjectAt, toBaseAt } from '../engine/subjectMotion';
 
 // Descrive in inglese il movimento della timeline, tratto per tratto, per accompagnare
@@ -87,8 +87,19 @@ function describeSegment(a: Keyframe, b: Keyframe, sA: Subject, sB: Subject, w: 
   // avvicinamento / allontanamento
   const flat = (p: THREE.Vector3, s: Subject) => Math.hypot(p.x - s.pos.x, p.z - s.pos.z);
   const ratio = flat(PB, sB) / Math.max(0.01, flat(PA, sA));
-  if (ratio < 0.8) parts.push(`dollies in toward ${w.subject}${w.compact ? '' : ' (physical push-in)'}`);
-  else if (ratio > 1.25) parts.push(`dollies back away from ${w.subject}${w.compact ? '' : ' (pull-out)'}`);
+  const subjectTravels = Math.hypot(sB.pos.x - sA.pos.x, sB.pos.z - sA.pos.z) > 0.2;
+  if (!subjectTravels) {
+    if (ratio < 0.8) parts.push(`dollies in toward ${w.subject}${w.compact ? '' : ' (physical push-in)'}`);
+    else if (ratio > 1.25) parts.push(`dollies back away from ${w.subject}${w.compact ? '' : ' (pull-out)'}`);
+  } else {
+    // soggetto in movimento: la direzione del carrello è quella del corpo camera, non la distanza
+    // (camera che indietreggia mentre il soggetto la raggiunge = dolly back, non push-in)
+    const fwd = v(A.target).sub(PA).setY(0).normalize();
+    const along = PB.clone().sub(PA).dot(fwd);
+    const framing = ratio < 0.8 ? `, ${w.subject} getting closer and larger in frame` : ratio > 1.25 ? `, ${w.subject} getting farther and smaller in frame` : `, keeping ${w.subject} at about the same distance`;
+    if (along > 0.3) parts.push(`physically dollies forward${framing}`);
+    else if (along < -0.3) parts.push(`physically dollies backward${framing}`);
+  }
 
   // movimento verticale
   const dy = PB.y - PA.y;
@@ -593,9 +604,8 @@ export function generateCompilerPrompt(s: AppState): string {
   /** personaggio (manichino) o soggetto (auto, animale, oggetto...) */
   const noun = (o: SceneObject) => (isMannequin(o) ? 'character' : 'subject');
   const group = allMann ? 'characters' : 'subjects';
-  // un oggetto importato si chiama come negli altri prompt: il nome scelto dall'utente, se c'è
   const guideName = (o: SceneObject) => isMannequin(o) ? `the ${COLOR_EN[o.color ?? 'grigio']} ${shape}`
-    : o.kind === 'importato' ? (o.label?.trim() || `the ${o.name}`) : `the ${COLOR_EN[o.color ?? 'grigio']} ${GUIDE_KIND[o.kind as keyof typeof GUIDE_KIND]}`;
+    : o.kind === 'importato' ? importedGuideName(o, s.style.sceneLook) : `the ${COLOR_EN[o.color ?? 'grigio']} ${GUIDE_KIND[o.kind as keyof typeof GUIDE_KIND]}`;
   const charName = (o: SceneObject) => (many ? `the ${noun(o)} mapped to ${guideName(o)}` : `the mapped ${noun(o)}`);
   // dopo la prima menzione basta "the character" se il manichino è l'unico personaggio
   const onlyChar = figures.filter(isMannequin).length === 1;
@@ -800,6 +810,18 @@ export const COMPILER_LIMIT = 10000;
 /** "a, b and c" */
 function listOf(items: string[], last: 'and' | 'or') {
   return items.length > 1 ? `${items.slice(0, -1).join(', ')} ${last} ${items[items.length - 1]}` : items[0] ?? '';
+}
+
+/**
+ * Oggetto importato che rappresenta un soggetto: il nome scelto in Stage (o quello del nodo), come
+ * "blockout" perché è una sagoma provvisoria e non un'auto vera, con il colore solo se nel video
+ * guida si vede in un colore unico (aspetto "grigio"; con "colori" ha i materiali di Blender).
+ * "the white Evoque blockout"
+ */
+function importedGuideName(o: SceneObject, look: StyleState['sceneLook']) {
+  const base = (o.label?.trim() || o.name).replace(/^(the|a|an)\s+/i, '');
+  const noun = /\bblockout\b/i.test(base) ? base : `${base} blockout`;
+  return look === 'grigio' ? `the ${COLOR_EN[o.color ?? 'grigio']} ${noun}` : `the ${noun}`;
 }
 
 /** Nomi delle forme semplici quando rappresentano un soggetto: un cubo allungato è una scatola. */

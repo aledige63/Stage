@@ -7,7 +7,7 @@ import { addObject } from '../store';
 import { applyPreset, clearKeyframes, duplicateKeyframe, duplicateObjectKey, moveObject, refreshKeyframe, refreshObjectKey, seek, setKeyframe, setLock, setObjectKey } from '../timeline';
 import { cameraAt, effectiveCamera, evaluatePose, lockOffsetFor, objectAt } from '../engine/subjectMotion';
 import { COMPILER_LIMIT, generateCompilerPrompt, generatePrompt, generateRef2vaPrompt } from '../export/prompt';
-import { validate } from '../project';
+import { newProject, validate } from '../project';
 import { clearHistory, redo, undo } from '../history';
 
 const mannequin = { id: MANNEQUIN_ID, kind: 'manichino' as const, name: 'Manichino', pos: [0, 0, 0] as Vec3, rot: [0, 0, 0] as Vec3, scale: [1, 1, 1] as Vec3, tone: 0.6, color: 'grigio' as const };
@@ -629,6 +629,21 @@ describe('inseguimento (fase 8b)', () => {
     setKeyframe();
     expect(generatePrompt(store.getState())).toMatch(/From 0\.0s to 4\.0s, while travelling with the subject, the camera dollies in toward the subject/);
   });
+
+  it('camera che indietreggia mentre il soggetto le va incontro: dolly backward, non push-in', () => {
+    walk();
+    seek(0);
+    setKeyframe();
+    seek(4);
+    setState({ camera: { ...store.getState().camera, pos: [0, DEFAULT_CAMERA.pos[1], DEFAULT_CAMERA.pos[2] + 1.5], target: [0, DEFAULT_CAMERA.target[1], DEFAULT_CAMERA.target[2] + 1.5] } });
+    setKeyframe();
+    const p = generatePrompt(store.getState());
+    expect(p).toMatch(/the camera physically dollies backward, the subject getting closer and larger in frame/);
+    expect(p).not.toMatch(/dollies in|push-in/);
+    const c = generateCompilerPrompt(store.getState());
+    expect(c).toMatch(/the camera physically dollies backward, the character getting closer and larger in frame/);
+    expect(c).not.toMatch(/dollies in/);
+  });
 });
 
 describe('rotazione dal gizmo', () => {
@@ -667,21 +682,53 @@ describe('campi numerici', () => {
 });
 
 describe('oggetto importato nel prompt per il Compiler', () => {
-  it('usa il nome scelto in Stage, come gli altri prompt', () => {
-    const car = {
-      ...mannequin, id: 'car', kind: 'importato' as const, name: 'Object_2', label: 'Range Rover', mapped: true, source: 0, pos: [2, 0, 0] as Vec3,
-      keys: [
-        { id: 'k1', time: 0, pos: [2, 0, 0] as Vec3, rot: [0, 0, 0] as Vec3, scale: [1, 1, 1] as Vec3, easing: 'inout' as const },
-        { id: 'k2', time: 4, pos: [2, 0, -6] as Vec3, rot: [0, 0, 0] as Vec3, scale: [1, 1, 1] as Vec3, easing: 'inout' as const },
-      ],
-    };
+  const car = {
+    ...mannequin, id: 'car', kind: 'importato' as const, name: 'Object_2', label: 'Range Rover', color: 'bianco' as const, mapped: true, source: 0, pos: [2, 0, 0] as Vec3,
+    keys: [
+      { id: 'k1', time: 0, pos: [2, 0, 0] as Vec3, rot: [0, 0, 0] as Vec3, scale: [1, 1, 1] as Vec3, easing: 'inout' as const },
+      { id: 'k2', time: 4, pos: [2, 0, -6] as Vec3, rot: [0, 0, 0] as Vec3, scale: [1, 1, 1] as Vec3, easing: 'inout' as const },
+    ],
+  };
+
+  it('usa il nome scelto in Stage, con il colore e come blockout', () => {
     setState({ objects: [mannequin, car] });
     const s = store.getState();
     const compiler = generateCompilerPrompt(s);
     expect(generatePrompt(s)).toContain('Range Rover');
-    expect(compiler).toContain('Range Rover represent');
-    expect(compiler).toContain('not the gray mannequin or Range Rover shapes');
-    expect(compiler).toContain('the subject mapped to Range Rover');
+    expect(compiler).toContain('The gray mannequin and white Range Rover blockout represent');
+    expect(compiler).toContain('not the gray mannequin or white Range Rover blockout shapes');
+    expect(compiler).toContain('the subject mapped to the white Range Rover blockout');
     expect(compiler).not.toContain('Object_2');
+  });
+
+  it('senza colore se la scena mostra i materiali di Blender', () => {
+    setState({ objects: [mannequin, { ...car, label: 'the Evoque blockout' }], style: { ...DEFAULT_STYLE, sceneLook: 'colori' } });
+    const compiler = generateCompilerPrompt(store.getState());
+    expect(compiler).toContain('not the gray mannequin or Evoque blockout shapes');
+    expect(compiler).not.toContain('white Evoque');
+    expect(compiler).not.toContain('blockout blockout');
+  });
+});
+
+describe('nuovo progetto', () => {
+  it('svuota la scena e riporta tutto allo stato iniziale', () => {
+    addObject('cubo');
+    setKeyframe();
+    setState({ duration: 12, fps: 30, aspect: '9:16', handheld: { enabled: true, intensity: 0.8, frequency: 2, seed: 3 },
+      style: { ...DEFAULT_STYLE, grid: 'scacchiera' }, lock: { enabled: true, targetId: null, offset: [0, 1, 0], follow: 'behind' },
+      camera: { ...DEFAULT_CAMERA, focal: 85 }, thirds: true });
+    newProject();
+    const s = store.getState();
+    expect(s.keyframes).toEqual([]);
+    expect(s.objects.map(o => o.kind)).toEqual(['manichino']);
+    expect(s.subjectId).toBe(MANNEQUIN_ID);
+    expect([s.duration, s.fps, s.aspect, s.thirds]).toEqual([5, 24, '16:9', false]);
+    expect(s.handheld.enabled).toBe(false);
+    expect(s.style).toEqual(DEFAULT_STYLE);
+    expect(s.lock.enabled).toBe(false);
+    expect(s.lock.follow).toBeUndefined();
+    expect(s.camera).toEqual(DEFAULT_CAMERA);
+    expect(s.blenderScene).toBeNull();
+    expect(s.dirty).toBe(false);
   });
 });

@@ -287,6 +287,9 @@ export const store = createStore<AppState>()(() => ({
   style: DEFAULT_STYLE,
 }));
 
+/** Stato all'avvio: "Nuovo" riparte da qui. */
+export const INITIAL_STATE: AppState = store.getState();
+
 export const useApp = <T,>(selector: (s: AppState) => T): T => useStore(store, selector);
 
 export const setState = store.setState;

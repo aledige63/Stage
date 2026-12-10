@@ -7,7 +7,7 @@ ed esportarli come **video guida MP4** + **prompt testuale** da usare in MiniMax
 
 ## Stato delle fasi
 
-Versione attuale: **v0.6.0** (vedi [CHANGELOG.md](CHANGELOG.md)).
+Versione attuale: **v0.10.0** (vedi [CHANGELOG.md](CHANGELOG.md)).
 
 | Fase | Descrizione | Stato |
 |------|-------------|-------|
@@ -20,7 +20,7 @@ Versione attuale: **v0.6.0** (vedi [CHANGELOG.md](CHANGELOG.md)).
 | 5 | Fondamenta e interfaccia: annulla/ripeti, test, pannello destro, misure camera e soggetto | ✅ Completata (v0.6.0) |
 | 6 | Import di scene da Blender (GLB) | ✅ Completata (v0.7.0) |
 | 7 | Prompt per Ref2VA (accanto all'originale) | ✅ Completata (v0.8.0) |
-| 8 | Soggetto in movimento e target agganciato al soggetto | 🔄 8a completata (v0.9.0); 8b realizzata, manca il test in H3 |
+| 8 | Soggetto in movimento e target agganciato al soggetto | ✅ Completata (8a in v0.9.0, 8b testata in H3 il 2026-12-10) |
 | 9 | Spline sui percorsi di camera e oggetti, interpolazione dal keyframe | ⏳ Da iniziare |
 | 10 | Strumenti: export immagini, legenda tasti, scorciatoie solidi, libreria movimenti | ⏳ Da iniziare |
 | 11 | Più personaggi e pose pronte (solo se i test della fase 8 lo giustificano) | ⏳ Condizionata |
@@ -214,7 +214,7 @@ Divisa in due parti (accordo con l'utente, 2026-11-19).
       rotazioni)
 - [x] Il prompt descrive il soggetto rispetto alla camera ("moves 3.0 m toward the camera", "turns 90
       degrees to its left") e l'aggancio ("stays aimed at the subject's head")
-- [ ] **Test H3** di 8a
+- [x] **Test H3** di 8a
 
 **8a bis — oggetti animati e colori** (richiesta utente, 2026-11-19, per il test H3)
 - [x] Colori per oggetti e manichini: grigio (con tono), bianco, nero, rosso, blu, giallo, verde, arancio
@@ -233,8 +233,9 @@ Divisa in due parti (accordo con l'utente, 2026-11-19).
 - [x] Punto di aggancio spostabile con il gizmo in vista regia
 - [x] Varianti per i test: manichino che scivola, cilindro/blocco al suo posto (già disponibili)
 - [ ] Camminata ciclica (manichino articolato): rinviata, lavoro a parte (accordo con l'utente, 2026-11-26)
-- [ ] **Test H3**, es. manichino che va verso la camera mentre la camera gli va incontro:
+- [x] **Test H3**, es. manichino che va verso la camera mentre la camera gli va incontro:
       verificare che il personaggio non "scivoli" e che il movimento venga letto correttamente
+      (2026-12-10: ok dopo la correzione della direzione del dolly)
 
 ### Fase 9 — Spline sui percorsi di camera e oggetti
 - [ ] **Maniglie sul percorso** (vista regia): ogni keyframe ha due maniglie trascinabili che curvano
@@ -498,3 +499,33 @@ Si fa solo se i test della fase 8 mostrano che posa e movimento del soggetto inf
   il nome del nodo nel GLB (es. "Object_2"), mentre Originale e Ref2VA usano il nome dato in Stage.
   Ora anche il Compiler usa quel nome (in associazione, "Render … not the … shapes", entrate e
   movimenti). 76 test.
+- **2026-11-27** — Su proposta dell'utente: nel Compiler l'oggetto importato associato diventa "the white
+  Evoque blockout": "blockout" perché è una sagoma provvisoria (il nome di un'auto vera poteva passare
+  come indicazione d'aspetto), il colore perché con l'aspetto "grigio" la mesh si vede tutta di quel
+  colore e aiuta ad abbinarla. Con l'aspetto "colori" (materiali di Blender) niente colore. Originale e
+  Ref2VA invariati (lì la mesh compare solo se si muove, senza abbinamento). 77 test.
+- **2026-12-05** — "Nuovo" ora riporta tutto allo stato iniziale (prima restavano durata, fps,
+  formato, stile, camera a mano e overlay): riparte da INITIAL_STATE per tutti i campi del progetto.
+  Conferma più chiara e suggerimento sul pulsante. 78 test.
+- **2026-12-07** — Test in H3 dell'utente (prompt Compiler, "La camera segue" spenta): camera in dolly
+  all'indietro, manichino che le cammina incontro. H3 ha fatto un dolly in. Causa nel prompt, non in
+  H3: `describeSegment` sceglieva dolly in/back dal rapporto delle distanze camera–soggetto, e qui il
+  soggetto accorcia la distanza più di quanto la camera la allunghi, quindi "dollies in toward the
+  character". Ora, se il soggetto si sposta nel tratto, la direzione viene dal corpo camera lungo la
+  direzione di sguardo ("physically dollies backward/forward") e l'inquadratura si dice a parte
+  ("the subject getting closer and larger in frame"). Soggetto fermo e inseguimento (dove nello
+  spazio dei keyframe il soggetto è fermo) invariati. 79 test. Da rifare il test in H3.
+  Nota dell'utente: "La camera segue" offre solo parallelo/alle spalle, mentre il test era "frontale";
+  "parallelo" con la camera davanti al soggetto è già il caso frontale ("moving backward ahead of it"),
+  ma il nome non lo fa capire.
+- **2026-12-07** — Su richiesta dell'utente rinominate le scelte di "La camera segue": "In parallelo" →
+  "Trasla con l'oggetto", "Alle spalle" → "Trasla e gira con l'oggetto" (nomi brevi: quelli
+  con la parentesi venivano tagliati nel menu), perché i vecchi nomi indicavano una posizione (di lato, dietro) mentre la
+  differenza è solo se la camera gira con l'oggetto. La nota spiega che vale da qualsiasi lato.
+  Valori interni (`parallel`/`behind`) e progetti salvati invariati. README e CHANGELOG allineati.
+- **2026-12-10** — L'utente ha rifatto le prove in H3 con il prompt corretto (dolly all'indietro con il
+  manichino che va incontro alla camera): esito ok. **Fase 8 chiusa.** Resta rinviata, fuori dalla
+  fase, la camminata ciclica del manichino. Prossimo: pubblicazione v0.10.0 quando l'utente lo chiede,
+  poi fase 9 (spline).
+- **2026-12-10** — Pubblicato come **v0.10.0** (inseguimento, direzione del dolly corretta, misure
+  degli oggetti, blockout nel Compiler, campi numerici, Nuovo che azzera tutto). 79 test.

@@ -55,8 +55,9 @@ risultato.
   rapide, preset e prompt. Il target della camera si può agganciare, a scelta, a qualsiasi oggetto
   (testa, petto o vita di un manichino, oppure un punto qualsiasi, spostabile anche con il gizmo in
   vista regia).
-- **Inseguimento**: la camera può viaggiare con un oggetto mantenendo la distanza, in parallelo
-  (carrello accanto a lui) o alle spalle (gira anche quando lui si volta). I keyframe dicono allora
+- **Inseguimento**: la camera può viaggiare con un oggetto mantenendo la distanza, da qualsiasi
+  lato (*Trasla con l'oggetto*) oppure girando anche quando l'oggetto si volta (*Trasla e gira con
+  l'oggetto*). I keyframe dicono allora
   come cambia l'inquadratura rispetto all'oggetto, e il prompt descrive l'inseguimento.
 - **Soggetto nel video guida**: manichino, cilindro, blocco (solo posizione, ingombro e direzione) o
   nessuno (solo pavimento e colonne di riferimento).
@@ -126,7 +127,8 @@ Per animare un oggetto, selezionalo, premi **Shift+Invio** (o il pulsante **●*
 la testina, sposta l'oggetto e premi di nuovo. Ogni oggetto animato ha la sua traccia sotto quella
 della camera. Se vuoi, nel pannello Camera spunta **Aggancia il target** e scegli l'oggetto (di base il
 soggetto principale): la camera resta puntata sul punto scelto e lo segue. In **La camera segue**
-scegli *In parallelo* o *Alle spalle* perché la camera viaggi con quell'oggetto. Il prompt nomina gli altri
+scegli *Trasla con l'oggetto* (da qualsiasi lato: davanti, accanto o dietro) o *Trasla e gira con
+l'oggetto* perché la camera viaggi con quell'oggetto. Il prompt nomina gli altri
 oggetti con il nome che gli dai (scrivilo in inglese, es. "the red car"), altrimenti per colore e
 forma ("the red cube moves 2.0 m to the right of the frame").
 
