@@ -116,3 +116,13 @@ export function describePose(pose: MannequinPose | undefined): string {
 
 /** La posa conta per il prompt? (in piedi a riposo no) */
 export const poseMatters = (pose: MannequinPose | undefined) => describePose(pose) !== PRESET_TEXT.standing && describePose(pose) !== 'standing';
+
+/**
+ * Verbo del passaggio da un atteggiamento all'altro ("stands up", "sits down", ...); null se
+ * l'atteggiamento resta lo stesso (cambia solo la posa di braccia, busto o testa).
+ */
+export function postureChange(from: Posture, to: Posture): string | null {
+  if (from === to) return null;
+  if (to === 'standing') return from === 'lying' ? 'gets up' : 'stands up';
+  return { seated: 'sits down', sittingFloor: 'sits down on the floor', kneeling: 'kneels down', crouching: 'crouches down', lying: 'lies down' }[to];
+}

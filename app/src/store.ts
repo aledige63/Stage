@@ -38,6 +38,8 @@ export interface ObjectPose {
   /** gradi */
   rot: Vec3;
   scale: Vec3;
+  /** posa del corpo del manichino (solo manichini) */
+  pose?: MannequinPose;
 }
 
 /** Keyframe di un oggetto: la curva vale per il tratto che parte da qui. */
@@ -45,6 +47,11 @@ export interface ObjectKey extends ObjectPose {
   id: string;
   time: number;
   easing: Easing;
+  /**
+   * Posa del corpo del manichino in questo keyframe (pose animate). Assente = la posa fissa
+   * dell'oggetto: i progetti senza pose animate restano come prima.
+   */
+  pose?: MannequinPose;
 }
 
 export type ObjectRole = 'subject' | 'prop' | 'helper';

@@ -366,10 +366,22 @@ const jointLabel = (key: PoseKey): TKey =>
 /** Cursori della posa del manichino, a gruppi richiudibili. */
 function PoseEditor({ id }: { id: string }) {
   const t = useT();
-  const poseJson = useApp(s => JSON.stringify(s.objects.find(o => o.id === id)?.pose ?? {}));
+  // posa mostrata ora: con i keyframe è quella del tempo corrente (o quella in sospeso)
+  const poseJson = useApp(s => {
+    const o = s.objects.find(x => x.id === id);
+    return JSON.stringify(cleanPose(o && currentPose(s, o).pose) ?? {});
+  });
   const pose = JSON.parse(poseJson) as MannequinPose;
+  const animated = useApp(s => !!s.objects.find(o => o.id === id)?.keys?.length);
   const [open, setOpen] = useState<PoseGroup | null>(null);
-  const set = (next: MannequinPose | undefined) => updateObject(id, { pose: cleanPose(next) });
+  // senza keyframe cambia la posa fissa; con i keyframe resta in sospeso finché non si salva il keyframe
+  const set = (next: MannequinPose | undefined) => {
+    const s = store.getState();
+    const o = s.objects.find(x => x.id === id);
+    if (!o) return;
+    if (o.keys?.length) setState({ pendingPoses: { ...s.pendingPoses, [id]: { ...currentPose(s, o), pose: cleanPose(next) } } });
+    else updateObject(id, { pose: cleanPose(next) });
+  };
   const setJoint = (key: PoseKey, v: number) => set({ ...pose, [key]: v });
   const changed = (g: PoseGroup) => POSE_JOINTS.some(j => j.group === g && poseValue(pose, j.key) !== 0);
   const preset = POSE_PRESET_IDS.find(p => JSON.stringify(cleanPose(POSE_PRESETS[p]) ?? {}) === poseJson) ?? '';
@@ -416,7 +428,7 @@ function PoseEditor({ id }: { id: string }) {
         <button onClick={() => set(undefined)}>{t('pose.neutral')}</button>
       </div>
       <button className="wide" onClick={toFloor} disabled={Math.abs(y) < 1e-4} title={t('pose.floorHint')}>{t('pose.floor')}</button>
-      <p className="note">{t('pose.note')}</p>
+      <p className="note">{t(animated ? 'pose.noteAnimated' : 'pose.note')}</p>
     </div>
   );
 }

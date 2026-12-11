@@ -19,6 +19,16 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   `prompts/scene_action_en.json` and a readable `prompts/scene_action_en.txt` to the package. A
   collapsed box shows the composed text with its completeness. The agreed limits (10,000
   characters, 256 KiB, 512 parts) are checked before export, with no truncation.
+- **Animated poses**: a mannequin's body pose is now saved in each of its keyframes and changes
+  gradually from one keyframe to the next, with the same curve as the movement. With keyframes, the
+  pose sliders show and edit the pose at the current time; save the keyframe (Shift+Enter) to keep
+  it. Projects without animated poses stay as they were. The guide video, the guide images and the
+  package manifest follow the pose at each moment. The texts describe the starting pose ("starts in
+  this pose: …") and every change with its times ("From 3.5s to 4.5s, Anna stands up from the sofa,
+  ending standing upright…", "sits down on …", "kneels down", "lies down", "changes pose").
+- **"Toward" another figure**: when a figure walks toward another one (the distance drops clearly
+  and the direction points at it), the Compiler prompt and the standalone description say so
+  ("Marco moves toward Anna, …").
 
 ### Changed
 - **A figure cut by the left or right edge of the frame is no longer called a "full shot"**: the
@@ -29,6 +39,13 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   target, or the line of sight passing close to it). Otherwise the Compiler prompt and the
   standalone description say "dollies in toward the center of the frame" instead of naming the
   selected character.
+- **A figure only partly in the frame** (an arm or a shoulder inside, the body outside) is described
+  as a partial view at the matching edge, as in the package's presence, instead of "out of frame".
+  A shot cut only at the bottom (a medium shot) is no longer taken for a cut at the side.
+
+### Fixed
+- Ready-made poses are recognized again after editing (the joints of a pose are always stored in
+  the same order).
 
 ## [0.10.50] — 2026-12-11
 

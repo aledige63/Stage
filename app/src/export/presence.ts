@@ -3,7 +3,7 @@ import { objectHeight, MANNEQUIN_HEIGHT, type AppState, type ObjectKind, type Sc
 import { applyToCamera } from '../engine/cameraOps';
 import { buildMannequin } from '../engine/mannequin';
 import { applyPose } from '../engine/pose';
-import { cameraAt, objectAt } from '../engine/subjectMotion';
+import { bodyPoseAt, cameraAt, objectAt } from '../engine/subjectMotion';
 import { handheldShake } from '../engine/handheld';
 
 /**
@@ -94,7 +94,7 @@ function figureShape(s: AppState, o: SceneObject, t: number): Shape | null {
     if (part === 'nessuno') return null;
     const k = objectHeight(o) / MANNEQUIN_HEIGHT;
     m.compose(new THREE.Vector3(...p.pos), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, p.rot[1] * DEG, 0)), new THREE.Vector3(k, k, k));
-    const sh = mannequinShape(part, o.pose);
+    const sh = mannequinShape(part, bodyPoseAt(o, t));
     return { verts: sh.verts.map(v => v.clone().applyMatrix4(m)), tris: sh.tris };
   }
   if (o.kind === 'importato') return null;

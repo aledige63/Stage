@@ -91,6 +91,8 @@ export function migrateObjects(d: SavedState & Legacy): SceneObject[] {
   return d.objects.map(o => {
     // posa del manichino: solo articolazioni note e dentro i limiti (progetti vecchi = posa neutra)
     if (o.pose !== undefined) o = { ...o, pose: cleanPose(o.pose) };
+    // pose animate: la posa di ogni keyframe, con le stesse regole
+    if (o.keys?.some(k => k.pose !== undefined)) o = { ...o, keys: o.keys.map(k => (k.pose !== undefined ? { ...k, pose: cleanPose(k.pose) ?? {} } : k)) };
     // la vecchia casella "rappresenta un soggetto" (file fino alla versione 3) diventa il ruolo. Le forme
     // non segnate erano escluse dal prompt: quelle con un nome diventano "solo riferimento", così non
     // compaiono di colpo come oggetti della scena finale; l'utente le promuove a mano. Senza nome

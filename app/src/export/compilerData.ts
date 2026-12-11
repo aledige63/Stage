@@ -1,5 +1,5 @@
 import type { AppState, SceneObject, Vec3 } from '../store';
-import { cameraAt, objectAt } from '../engine/subjectMotion';
+import { bodyPoseAt, cameraAt, objectAt } from '../engine/subjectMotion';
 import { type PosePresetId } from '../engine/pose';
 import { describePose, presetOf } from '../engine/poseText';
 import { framePresence, type Presence } from './presence';
@@ -58,8 +58,8 @@ export function cameraMotion(s: AppState) {
 const round = (x: number, d: number) => Math.round(x * 10 ** d) / 10 ** d;
 
 /** ID della posa pronta se la posa è ancora esattamente quella; altrimenti undefined (posa modificata). */
-export function posePresetOf(o: SceneObject): PosePresetId | undefined {
-  return o.kind === 'manichino' ? presetOf(o.pose) : undefined;
+export function posePresetOf(o: SceneObject, t = 0): PosePresetId | undefined {
+  return o.kind === 'manichino' ? presetOf(bodyPoseAt(o, t)) : undefined;
 }
 
 export interface FigureState {
@@ -75,13 +75,13 @@ export interface FigureState {
 /** Stato di una figura a un istante della scena. */
 export function figureState(s: AppState, o: SceneObject, t: number): FigureState {
   const p = objectAt(o, t);
-  const id = posePresetOf(o);
+  const id = posePresetOf(o, t);
   return {
     time_s: round(t, 6),
     presence: framePresence(s, o, t),
     position_m: p.pos.map(x => round(x, 4)) as Vec3,
     rotation_deg: p.rot.map(x => round(x, 3)) as Vec3,
-    ...(o.kind === 'manichino' ? { pose: { ...(id ? { id } : {}), description_en: describePose(o.pose) } } : {}),
+    ...(o.kind === 'manichino' ? { pose: { ...(id ? { id } : {}), description_en: describePose(bodyPoseAt(o, t)) } } : {}),
   };
 }
 

@@ -218,18 +218,21 @@ export function setObjectKey(id = store.getState().selectedId) {
   if (!o) return;
   const time = snap(s.time, s.fps);
   const eps = 0.5 / s.fps;
-  const { pos, rot, scale } = currentPose(s, o);
+  const { pos, rot, scale, pose } = currentPose(s, o);
+  // il manichino salva anche la posa del corpo (pose animate)
+  // posa neutra = {} (non undefined, che nel file sparirebbe e farebbe tornare la posa fissa)
+  const body = o.kind === 'manichino' ? { pose: pose ?? {} } : {};
   const keys = o.keys ?? [];
   const existing = keys.find(k => Math.abs(k.time - time) < eps);
   let keyId: string;
   let next: ObjectKey[];
   if (existing) {
     keyId = existing.id;
-    next = keys.map(k => (k === existing ? { ...k, pos, rot, scale } : k));
+    next = keys.map(k => (k === existing ? { ...k, pos, rot, scale, ...body } : k));
   } else {
     keyId = newObjKeyId();
     const prev = [...keys].reverse().find(k => k.time < time);
-    next = sortKeys([...keys, { id: keyId, time, pos, rot, scale, easing: prev?.easing ?? 'inout' }]);
+    next = sortKeys([...keys, { id: keyId, time, pos, rot, scale, ...body, easing: prev?.easing ?? 'inout' }]);
   }
   const { [o.id]: _saved, ...pendingPoses } = s.pendingPoses;
   setFromTimeline({ objects: mapObject(o.id, x => ({ ...x, keys: next })), selectedObjKey: keyId, selectedKey: null, pendingPoses });
@@ -242,10 +245,11 @@ export function refreshObjectKey(objId: string, keyId: string) {
   const o = s.objects.find(x => x.id === objId);
   const key = o?.keys?.find(k => k.id === keyId);
   if (!o || !key) return;
-  const { pos, rot, scale } = currentPose(s, o);
+  const { pos, rot, scale, pose } = currentPose(s, o);
+  const body = o.kind === 'manichino' ? { pose: pose ?? {} } : {};
   const { [objId]: _saved, ...pendingPoses } = s.pendingPoses;
   setFromTimeline({
-    objects: mapObject(objId, x => ({ ...x, keys: (x.keys ?? []).map(k => (k.id === keyId ? { ...k, pos, rot, scale } : k)) })),
+    objects: mapObject(objId, x => ({ ...x, keys: (x.keys ?? []).map(k => (k.id === keyId ? { ...k, pos, rot, scale, ...body } : k)) })),
     selectedObjKey: keyId,
     selectedKey: null,
     pendingPoses,

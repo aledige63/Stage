@@ -1,7 +1,7 @@
 import { objectSize, type AppState, type SceneObject } from '../store';
 import { objectAt } from '../engine/subjectMotion';
-import { t } from '../i18n';
-import { cameraMotion, exportFrames, figureState, firstEntry, posePresetOf } from './compilerData';
+import { t, type TKey } from '../i18n';
+import { cameraMotion, exportFrames, figureState, firstEntry } from './compilerData';
 import { compilerFigures, guideLabelOf, guideNameOf, isNamedProp } from './prompt';
 
 /**
@@ -64,9 +64,9 @@ function figureEntry(s: AppState, o: SceneObject) {
   const f = exportFrames(s);
   const start = figureState(s, o, 0);
   const entry = start.presence === 'out_of_frame' ? firstEntry(s, o) : undefined;
-  const id = posePresetOf(o);
+  // etichetta della posa pronta (nella lingua dell'interfaccia) se in quell'istante è intatta
   const withLabel = <T extends { pose?: { id?: string; description_en: string } }>(st: T): T =>
-    st.pose && id ? { ...st, pose: { ...st.pose, label: t(`pose.preset.${id}`) } } : st;
+    st.pose?.id ? { ...st, pose: { ...st.pose, label: t(`pose.preset.${st.pose.id}` as TKey) } } : st;
   return {
     id: o.id,
     name: o.label?.trim() || o.name,

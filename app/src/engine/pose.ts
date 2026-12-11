@@ -42,17 +42,21 @@ export const POSE_JOINTS: PoseJoint[] = [
 
 export const POSE_GROUPS: PoseGroup[] = ['body', 'head', 'torso', 'lArm', 'rArm', 'lLeg', 'rLeg'];
 
-const JOINT = new Map(POSE_JOINTS.map(p => [p.key, p]));
 
 export const poseValue = (pose: MannequinPose | undefined, key: PoseKey) => pose?.[key] ?? 0;
 
-/** Posa pulita: solo chiavi note, numeri dentro i limiti, zeri tolti; undefined se è neutra. */
+/**
+ * Posa pulita: solo chiavi note, numeri dentro i limiti, zeri tolti; undefined se è neutra.
+ * Le articolazioni sono sempre nello stesso ordine, così due pose uguali hanno lo stesso JSON
+ * (serve per riconoscere le pose pronte anche dopo un'interpolazione).
+ */
 export function cleanPose(raw: unknown): MannequinPose | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
+  const src = raw as Record<string, unknown>;
   const out: MannequinPose = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const joint = JOINT.get(k as PoseKey);
-    if (!joint || typeof v !== 'number' || !Number.isFinite(v)) continue;
+  for (const joint of POSE_JOINTS) {
+    const v = src[joint.key];
+    if (typeof v !== 'number' || !Number.isFinite(v)) continue;
     const n = Math.min(joint.max, Math.max(joint.min, v));
     if (Math.abs(n) > 1e-6) out[joint.key] = n;
   }

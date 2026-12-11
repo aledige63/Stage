@@ -15,7 +15,7 @@ import { handheldShake, type Shake } from './handheld';
 import { parseScene } from './blenderImport';
 import { continuousEuler } from './rotation';
 import { advance, bindTimelineShortcuts, moveObject, pause, setLock } from '../timeline';
-import { cameraAt, currentPose, effectiveCamera, followMode, lockOffsetFor, objectAt, sampleCameraPath, sampleObjectPath, toBaseCamera } from './subjectMotion';
+import { bodyPoseAt, cameraAt, currentPose, effectiveCamera, followMode, lockOffsetFor, objectAt, sampleCameraPath, sampleObjectPath, toBaseCamera } from './subjectMotion';
 import { bindHistoryShortcuts } from '../history';
 
 const DEG = Math.PI / 180;
@@ -312,7 +312,8 @@ export class Engine {
         // il manichino ruota solo attorno all'asse verticale e si scala con la sua altezza
         node.rotation.set(0, p.rot[1] * DEG, 0);
         node.scale.setScalar(objectHeight(o) / MANNEQUIN_HEIGHT);
-        applyPose(node.userData.rig as THREE.Object3D, o.pose);
+        // posa del corpo nel tempo (pose animate), o quella in sospeso se l'utente la sta cambiando
+        applyPose(node.userData.rig as THREE.Object3D, t === undefined ? currentPose(s, o).pose : bodyPoseAt(o, t));
       } else {
         node.rotation.set(p.rot[0] * DEG, p.rot[1] * DEG, p.rot[2] * DEG);
         node.scale.set(...p.scale);

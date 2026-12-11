@@ -69,7 +69,7 @@ describe('descrizione autonoma della scena', () => {
     for (const l of lines(d)) expect(l.sections.size).toBe(1);
     const noCam = composeDescription(s, d, ['camera']);
     expect(noCam).not.toMatch(/\bcamera (dollies|remains)|Final framing/);
-    expect(noCam).toContain('Marco moves about 1.6 m to the left');
+    expect(noCam).toContain('Marco moves toward Anna, about 1.6 m to the left');
     // l'entrata in campo nasce dal movimento di Marco: resta nelle azioni
     expect(noCam).toContain('Marco begins entering the frame from the right');
     expect(noCam.split('\n').every(l => /[.]$/.test(l))).toBe(true);
@@ -82,11 +82,11 @@ describe('descrizione autonoma della scena', () => {
     const text = composeDescription(s, d);
     expect(text).toContain('At the opening, Marco is outside the frame.');
     expect(text).toContain('From 0.0s to 1.0s, Marco stays still.');
-    expect(text).toMatch(/From 1\.0s to 3\.5s, Marco moves about 1\.6 m to the left \(as seen in the opening frame, about 0\.6 m\/s\), with a smooth ease-in and ease-out, turning about 70 degrees to their own left\./);
+    expect(text).toMatch(/From 1\.0s to 3\.5s, Marco moves toward Anna, about 1\.6 m to the left \(as seen in the opening frame, about 0\.6 m\/s\), with a smooth ease-in and ease-out, turning about 70 degrees to their own left\./);
     expect(text).toContain('From 3.5s to 5.0s, Marco stays still.');
     // la camera mira al centro della scena, non ad Anna: il movimento non le viene attribuito
     expect(text).toContain('From 0.0s to 3.0s, the camera dollies in toward the center of the frame');
-    expect(text).not.toContain('toward Anna');
+    expect(text).not.toContain('dollies in toward Anna');
     // stesso criterio nel testo Compiler della guida video
     expect(generateCompilerPrompt(s)).toContain('the camera dollies in toward the center of the frame');
     expect(text).toContain('Marco begins entering the frame from the right');
@@ -106,7 +106,7 @@ describe('descrizione autonoma della scena', () => {
     const s = store.getState();
     const d = generateSceneDescription(s);
     expect(d.completeness).toBe('complete');
-    expect(composeDescription(s, d)).toContain('Marco moves about 1.6 m to the left (about 0.6 m/s)');
+    expect(composeDescription(s, d)).toContain('Marco moves toward Anna, about 1.6 m to the left (about 0.6 m/s)');
   });
 
   it('limitazioni: appoggio senza nome (non bloccante), sagome nascoste (bloccante)', () => {

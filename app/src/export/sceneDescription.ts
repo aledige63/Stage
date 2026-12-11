@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { isMannequin, subjectObject, type AppState, type SceneObject } from '../store';
 import { describePose, postureOf, type Posture } from '../engine/poseText';
-import { cameraAt, lockTarget, objectMoves } from '../engine/subjectMotion';
+import { framePresence } from './presence';
+import { bodyPoseAt, cameraAt, hasPoseAnimation, lockTarget, objectMoves } from '../engine/subjectMotion';
 import {
-  EASING_TEXT, aimed, aimsAt, angleAdj, boxInFrame, cameraMovingShare, compilerFigures, describeSegment, dutchText, followEvents,
+  EASING_TEXT, aimed, aimsAt, poseChangeText, poseChanges, towardOf, angleAdj, boxInFrame, cameraMovingShare, compilerFigures, describeSegment, dutchText, followEvents,
   followed, frameChanges, frameCrop, framePosition, givenNameOf, guideLabelOf, isNamedProp, propRef, sideCutOf, sizeText,
   subjectInfo, supportOf, type Wording,
 } from './prompt';
@@ -114,7 +115,9 @@ export function generateSceneDescription(s: AppState): SceneDescription {
   const c0 = cameraAt(s, 0);
   const camMovesAtAll = cameraMovingShare(s, 0, end) > 0 || !!followed(s);
   for (const o of figures) {
-    const where = framePosition(s, o, 0, aspect);
+    // fuori campo secondo la sagoma vera (come la presenza del manifest); senza geometria, i punti campione
+    const pres = framePresence(s, o, 0);
+    const where = pres === 'out_of_frame' ? null : framePosition(s, o, 0, aspect) ?? (pres === 'partially_in_frame' ? { x: sideCutOf(s, o, 0, aspect) === 'left' ? -1 : 1 } : null);
     if (!where) {
       add(comp, 'composition', `At the opening, ${fig(o)} is outside the frame.`);
       continue;
@@ -139,10 +142,12 @@ export function generateSceneDescription(s: AppState): SceneDescription {
     if (sup && !supRef) {
       limitations.push({ code: 'support_not_described', section: 'composition', blocking: false, figure_id: o.id, text_en: 'The character rests on an unnamed block or a reference-only shape: the text gives the pose but not what it rests on.' });
     }
-    const verb = SUPPORT_VERB[postureOf(o.pose) as Exclude<Posture, 'standing'>];
-    const pose = `${person(o, describePose(o.pose))}${supRef && verb ? `, ${verb} ${supRef}` : ''}`;
-    // chi si sposta non è "fermo": la posa del corpo resta la stessa, ma non si dice "static"
-    add(comp, 'composition', objectMoves(o) ? `${fig(o)} is ${pose}.` : `${fig(o)} keeps a static pose for the whole shot: ${pose}.`);
+    const p0 = bodyPoseAt(o, 0);
+    const verb = SUPPORT_VERB[postureOf(p0) as Exclude<Posture, 'standing'>];
+    const pose = `${person(o, describePose(p0))}${supRef && verb ? `, ${verb} ${supRef}` : ''}`;
+    // pose animate: la posa di partenza (i cambi sono azioni); chi si sposta non è "fermo"
+    add(comp, 'composition', hasPoseAnimation(o) ? `${fig(o)} starts in this pose: ${pose}.`
+      : objectMoves(o) ? `${fig(o)} is ${pose}.` : `${fig(o)} keeps a static pose for the whole shot: ${pose}.`);
   }
   // oggetti di scena: cosa sono, quanto sono grandi, dove si vedono
   for (const o of props) {
@@ -160,6 +165,7 @@ export function generateSceneDescription(s: AppState): SceneDescription {
   movers.forEach((o, rank) => {
     const ref = refOf(o)!;
     const k = o.keys!;
+    const changes = poseChanges(o);
     let first = true;
     let stillFrom = 0;
     for (let i = 0; i < k.length - 1; i++) {
@@ -175,20 +181,36 @@ export function generateSceneDescription(s: AppState): SceneDescription {
       if (Math.abs(d.y) > 0.2) moves.push(`${Math.abs(d.y).toFixed(1)} m ${d.y > 0 ? 'up' : 'down'}`);
       const turn = b.rot[1] - a.rot[1];
       const turning = Math.abs(turn) > 10 ? `about ${Math.round(Math.abs(turn))} degrees to ${isMannequin(o) ? 'their' : 'its'} own ${turn > 0 ? 'left' : 'right'}` : '';
-      if (!moves.length && !turning) continue;
+      const posing = changes.some(c => Math.abs(c.t0 - a.time) < 1e-6);
+      if (!moves.length && !turning) {
+        // cambio di posa sul posto: non è "fermo" (la frase del cambio la scrive il ciclo delle pose)
+        if (posing) {
+          if (a.time - stillFrom > 0.05) add(timed, 'action', `From ${fmt(stillFrom)}s to ${fmt(a.time)}s, ${ref} ${first ? 'stays still' : 'pauses'}.`, stillFrom, 2 + rank);
+          first = false;
+          stillFrom = b.time;
+        }
+        continue;
+      }
       // fermo prima di partire, o pausa fra due tratti
       if (a.time - stillFrom > 0.05) add(timed, 'action', `From ${fmt(stillFrom)}s to ${fmt(a.time)}s, ${ref} ${first ? 'stays still' : 'pauses'}.`, stillFrom, 2 + rank);
       const dist = Math.hypot(d.x, d.y, d.z);
       const speed = dist > 0.2 && b.time > a.time ? `about ${(dist / (b.time - a.time)).toFixed(1)} m/s` : '';
       const note = [view, speed].filter(Boolean).join(', ');
+      const near = towardOf(o, a, b, figures);
       const text = moves.length
-        ? `moves about ${moves.join(' and ')}${note ? ` (${note})` : ''}, ${EASING_TEXT[a.easing]}${turning ? `, turning ${turning}` : ''}`
+        ? `moves ${near ? `toward ${fig(near)}, ` : ''}about ${moves.join(' and ')}${note ? ` (${note})` : ''}, ${EASING_TEXT[a.easing]}${turning ? `, turning ${turning}` : ''}`
         : `turns ${turning}, ${EASING_TEXT[a.easing]}`;
       add(timed, 'action', `From ${fmt(a.time)}s to ${fmt(b.time)}s, ${ref} ${text}.`, a.time, 2 + rank);
       first = false;
       stillFrom = b.time;
     }
     if (!first && stillFrom < end - 0.05) add(timed, 'action', `From ${fmt(stillFrom)}s to ${fmt(end)}s, ${ref} stays still.`, stillFrom, 2 + rank);
+  });
+
+  // cambi di posa (pose animate), anche per chi non si sposta
+  figures.filter(isMannequin).forEach((o, rank) => {
+    const name = (x: SceneObject) => refOf(x) ?? 'the support';
+    for (const c of poseChanges(o)) add(timed, 'action', `From ${fmt(c.t0)}s to ${fmt(c.t1)}s, ${fig(o)} ${person(o, poseChangeText(s, o, c, name))}.`, c.t0, 2 + movers.length + rank);
   });
 
   // ---- camera ----
@@ -207,7 +229,10 @@ export function generateSceneDescription(s: AppState): SceneDescription {
     }
     const crop = frameCrop(o, c, t, aspect);
     const at = framePosition(s, o, t, aspect);
-    if (!crop) return at ? `partial view of ${fig(o)} at the ${EDGE(at.x)} edge of the frame` : `${fig(o)} out of frame`;
+    if (!crop) {
+      const cut = sideCutOf(s, o, t, aspect);
+      return cut ? `partial view of ${fig(o)} at the ${cut} edge of the frame` : at ? `partial view of ${fig(o)} at the ${EDGE(at.x)} edge of the frame` : `${fig(o)} out of frame`;
+    }
     // "full shot" non deve promettere una figura intera se un lato esce dal fotogramma
     const edge = sideCutOf(s, o, t, aspect);
     if (edge) return `partial view of ${fig(o)} at the ${edge} edge of the frame`;
@@ -241,7 +266,7 @@ export function generateSceneDescription(s: AppState): SceneDescription {
       }
       const onSubject = !!subjRef && aimsAtSubject(k.time) && aimsAtSubject(next.time);
       const sA = (onSubject && subjectInfo(s, k.time)) || aimed(k.camera);
-      const sB = (onSubject && subjectInfo(s, next.time)) || aimed(next.camera);
+      const sB = (onSubject && subjectInfo(s, next.time)) || aimed(k.camera);
       const w: Wording = { subject: onSubject ? subjRef! : 'the center of the frame', compact: true };
       add(timed, 'camera', `From ${fmt(k.time)}s to ${fmt(next.time)}s, ${describeSegment(k, next, sA, sB, w)}.`, k.time, 0);
     });

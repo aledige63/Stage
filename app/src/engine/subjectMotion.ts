@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MANNEQUIN_HEIGHT, objectHeight, subjectObject, type AppState, type CameraState, type FollowMode, type ObjectKey, type ObjectPose, type SceneObject, type SubjectPose, type Vec3 } from '../store';
 import { EASE, evaluate } from './interpolation';
-import { posePoints, unposePoint, type MannequinPose } from './pose';
+import { lerpPose, posePoints, unposePoint, type MannequinPose } from './pose';
 
 // Movimento degli oggetti nel tempo (ognuno con la sua timeline) e camera che, se agganciata,
 // resta puntata su un punto del soggetto principale.
@@ -33,10 +33,39 @@ export function objectAt(o: SceneObject, t: number): ObjectPose {
 }
 
 /** Posa mostrata ora: quella spostata a mano non ancora salvata, oppure quella della timeline. */
-export const currentPose = (s: AppState, o: SceneObject): ObjectPose => s.pendingPoses[o.id] ?? objectAt(o, s.time);
+export const currentPose = (s: AppState, o: SceneObject): ObjectPose =>
+  s.pendingPoses[o.id] ?? (o.kind === 'manichino' ? { ...objectAt(o, s.time), pose: bodyPoseAt(o, s.time) } : objectAt(o, s.time));
 
-/** Posa del corpo del manichino al tempo t (per ora fissa; con le pose animate verrà dai keyframe). */
-export const bodyPoseAt = (o: SceneObject, _t: number): MannequinPose | undefined => (o.kind === 'manichino' ? o.pose : undefined);
+/** Posa del corpo di un keyframe: la sua, oppure la posa fissa del manichino. */
+export const keyBodyPose = (o: SceneObject, k: ObjectKey): MannequinPose | undefined => ('pose' in k ? k.pose : o.pose);
+
+/** Il manichino cambia posa nel tempo (almeno un keyframe ne porta una diversa dalle altre). */
+export function hasPoseAnimation(o: SceneObject): boolean {
+  const k = o.keys;
+  if (o.kind !== 'manichino' || !k || k.length < 2) return false;
+  const first = JSON.stringify(keyBodyPose(o, k[0]) ?? {});
+  return k.some(x => JSON.stringify(keyBodyPose(o, x) ?? {}) !== first);
+}
+
+/**
+ * Posa del corpo del manichino al tempo t: interpolata fra i keyframe con la stessa curva della
+ * posizione (un tratto "fermo" tiene la posa di partenza); senza keyframe, la posa fissa.
+ */
+export function bodyPoseAt(o: SceneObject, t: number): MannequinPose | undefined {
+  if (o.kind !== 'manichino') return undefined;
+  const keys = o.keys;
+  if (!keys?.length || !keys.some(k => 'pose' in k)) return o.pose;
+  if (t <= keys[0].time) return keyBodyPose(o, keys[0]);
+  const last = keys[keys.length - 1];
+  if (t >= last.time) return keyBodyPose(o, last);
+  let i = 0;
+  while (i < keys.length - 2 && t >= keys[i + 1].time) i++;
+  const a = keys[i];
+  const b = keys[i + 1];
+  const span = b.time - a.time;
+  const e = EASE[a.easing](span > 0 ? (t - a.time) / span : 1);
+  return lerpPose(keyBodyPose(o, a), keyBodyPose(o, b), e);
+}
 
 /**
  * Punti nel riferimento dell'oggetto (metri, prima della rotazione) spostati dalla posa del manichino:

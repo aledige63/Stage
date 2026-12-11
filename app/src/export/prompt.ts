@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { applyToCamera } from '../engine/cameraOps';
 import { panDelta } from '../engine/interpolation';
 import { isMannequin, objectHeight, objectSize, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type ObjectRole, type SceneObject, type StyleState, type Vec3 } from '../store';
-import { describePose, poseMatters, postureOf, type Posture } from '../engine/poseText';
+import { describePose, poseMatters, postureChange, postureOf, type Posture } from '../engine/poseText';
 import { framePresence } from './presence';
-import { baseCameraAt, bodyWorld, cameraAt, followMode, headTop, lockTarget, objectAt, objectMoves, subjectAt, toBaseAt } from '../engine/subjectMotion';
+import { baseCameraAt, bodyPoseAt, bodyWorld, hasPoseAnimation, keyBodyPose, cameraAt, followMode, headTop, lockTarget, objectAt, objectMoves, subjectAt, toBaseAt } from '../engine/subjectMotion';
 
 // Descrive in inglese il movimento della timeline, tratto per tratto, per accompagnare
 // il video guida in MiniMax H3. Tre versioni: quella originale, da usare così com'è; quella per il
@@ -176,7 +176,7 @@ const SUPPORT_VERB: Record<Exclude<Posture, 'standing'>, string> = {
  * null se è in piedi o se poggia sul pavimento.
  */
 export function supportOf(s: AppState, o: SceneObject, t = 0): SceneObject | null {
-  if (!isMannequin(o) || postureOf(o.pose) === 'standing') return null;
+  if (!isMannequin(o) || postureOf(bodyPoseAt(o, t)) === 'standing') return null;
   const hip = bodyWorld(o, t, [[0, (0.95 * objectHeight(o)) / 1.8, 0]])[0];
   for (const x of s.objects) {
     if (x === o || x.hidden || isMannequin(x)) continue;
@@ -200,12 +200,68 @@ export function supportOf(s: AppState, o: SceneObject, t = 0): SceneObject | nul
  * La posa di un manichino in parole, con ciò su cui poggia se è un oggetto di scena o un soggetto
  * ("…, sitting on the sofa"); '' se la posa non conta (in piedi a riposo) e non poggia su nulla.
  */
-export function poseSentence(s: AppState, o: SceneObject, name: (x: SceneObject) => string): string {
-  const sup = supportOf(s, o);
+export function poseSentence(s: AppState, o: SceneObject, name: (x: SceneObject) => string, t = 0, always = false): string {
+  const sup = supportOf(s, o, t);
   const usable = sup && (isNamedProp(sup) || roleOf(sup) === 'subject') ? sup : null;
-  if (!poseMatters(o.pose) && !usable) return '';
-  const verb = SUPPORT_VERB[postureOf(o.pose) as Exclude<Posture, 'standing'>];
-  return `${describePose(o.pose)}${usable && verb ? `, ${verb} ${name(usable)}` : ''}`;
+  const pose = bodyPoseAt(o, t);
+  if (!always && !poseMatters(pose) && !usable) return '';
+  const verb = SUPPORT_VERB[postureOf(pose) as Exclude<Posture, 'standing'>];
+  return `${describePose(pose)}${usable && verb ? `, ${verb} ${name(usable)}` : ''}`;
+}
+
+/** Tratti in cui un manichino cambia posa (pose animate), con le pose di partenza e di arrivo. */
+export function poseChanges(o: SceneObject) {
+  const k = o.keys;
+  if (!hasPoseAnimation(o) || !k) return [];
+  const out: { t0: number; t1: number; from: ReturnType<typeof keyBodyPose>; to: ReturnType<typeof keyBodyPose> }[] = [];
+  for (let i = 0; i < k.length - 1; i++) {
+    if (k[i].easing === 'hold') continue;
+    const from = keyBodyPose(o, k[i]);
+    const to = keyBodyPose(o, k[i + 1]);
+    if (JSON.stringify(from ?? {}) !== JSON.stringify(to ?? {})) out.push({ t0: k[i].time, t1: k[i + 1].time, from, to });
+  }
+  return out;
+}
+
+/**
+ * Un cambio di posa in parole, senza soggetto: "stands up from the sofa, ending standing upright with
+ * its arms relaxed at its sides", "sits down on the sofa, ending …", "changes pose, ending …".
+ */
+export function poseChangeText(s: AppState, o: SceneObject, c: ReturnType<typeof poseChanges>[number], name: (x: SceneObject) => string): string {
+  const verb = postureChange(postureOf(c.from), postureOf(c.to));
+  const usable = (x: SceneObject | null) => (x && (isNamedProp(x) || roleOf(x) === 'subject') ? x : null);
+  let where = '';
+  if (verb === 'stands up' || verb === 'gets up') {
+    const sup = usable(supportOf(s, o, c.t0));
+    if (sup) where = ` from ${name(sup)}`;
+  } else if (verb) {
+    const sup = usable(supportOf(s, o, c.t1));
+    if (sup) where = ` on ${name(sup)}`;
+  }
+  return `${verb ?? 'changes pose'}${where}, ending ${describePose(c.to)}`;
+}
+
+/**
+ * Figura verso cui un oggetto si sposta nel tratto a→b: la distanza scende di almeno il 40% e la
+ * direzione del movimento punta verso di lei (entro 35°). null se nessuna.
+ */
+export function towardOf(o: SceneObject, a: ObjectKey, b: ObjectKey, others: SceneObject[]): SceneObject | null {
+  const d = new THREE.Vector2(b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]);
+  if (d.length() < 0.3) return null;
+  let best: SceneObject | null = null;
+  let bestEnd = Infinity;
+  for (const f of others) {
+    if (f === o || f.hidden) continue;
+    const fa = objectAt(f, a.time).pos;
+    const fb = objectAt(f, b.time).pos;
+    const to = new THREE.Vector2(fa[0] - a.pos[0], fa[2] - a.pos[2]);
+    const d0 = to.length();
+    const d1 = Math.hypot(fb[0] - b.pos[0], fb[2] - b.pos[2]);
+    if (d0 < 0.1 || d1 > d0 * 0.6) continue;
+    if (d.clone().normalize().dot(to.normalize()) < Math.cos((35 * Math.PI) / 180)) continue;
+    if (d1 < bestEnd) { best = f; bestEnd = d1; }
+  }
+  return best;
 }
 
 /** Righe sulla posa dei manichini per Originale e Ref2VA. */
@@ -214,8 +270,16 @@ function poseLines(s: AppState, wording: Wording): string[] {
   const given = subjectObject(s)?.label?.trim();
   const w: Wording = given ? { ...wording, subject: given } : wording;
   return s.objects.filter(o => isMannequin(o) && !o.hidden).flatMap(o => {
-    const p = poseSentence(s, o, x => objectName(s, x, w));
-    return p ? [`${CAP(objectName(s, o, w))} keeps a static pose for the whole shot: ${p}.`] : [];
+    const name = (x: SceneObject) => objectName(s, x, w);
+    // pose animate: la posa di partenza e poi ogni cambio, con i tempi
+    if (hasPoseAnimation(o)) {
+      return [
+        `${CAP(name(o))} starts in this pose: ${poseSentence(s, o, name, 0, true)}.`,
+        ...poseChanges(o).map(c => `From ${fmt(c.t0)}s to ${fmt(c.t1)}s, ${name(o)} ${poseChangeText(s, o, c, name)}.`),
+      ];
+    }
+    const p = poseSentence(s, o, name);
+    return p ? [`${CAP(name(o))} keeps a static pose for the whole shot: ${p}.`] : [];
   });
 }
 
@@ -341,12 +405,30 @@ function probePoints(o: SceneObject, t: number): THREE.Vector3[] {
  */
 export function sideCutOf(s: AppState, o: SceneObject, t: number, aspect: number): 'left' | 'right' | null {
   if (framePresence(s, o, t) !== 'partially_in_frame') return null;
-  const crop = frameCrop(o, cameraAt(s, t), t, aspect);
-  if (crop?.cut) return null;
-  applyToCamera(probeCam, cameraAt(s, t), aspect);
+  const c = cameraAt(s, t);
+  applyToCamera(probeCam, c, aspect);
   probeCam.updateMatrixWorld();
-  const p = objectAt(o, t).pos;
-  return new THREE.Vector3(...p).project(probeCam).x > 0 ? 'right' : 'left';
+  // punti del corpo (con la posa) o della forma, a più altezze e larghezze: conta solo chi esce di
+  // lato restando nella fascia verticale del fotogramma (un taglio in basso non è un taglio laterale)
+  const pose = objectAt(o, t);
+  const h = isMannequin(o) ? objectHeight(o) : Math.max(0.2, pose.scale[1]);
+  const half = isMannequin(o) ? 0.25 * h / 1.8 : Math.max(pose.scale[0], pose.scale[2]) / 2;
+  const local: Vec3[] = [];
+  for (let k = 0; k <= 1.0001; k += 0.05) for (const x of [-half, 0, half]) local.push([x, isMannequin(o) ? h * k : -h / 2 + h * k, 0]);
+  const world = isMannequin(o) ? bodyWorld(o, t, local) : local.map(p => new THREE.Vector3(...p).add(v(pose.pos)));
+  let left = false;
+  let right = false;
+  for (const p of world) {
+    const q = p.project(probeCam);
+    if (q.z >= 1 || Math.abs(q.y) > 1) continue;
+    if (q.x > 1) right = true;
+    if (q.x < -1) left = true;
+  }
+  if (left !== right) return right ? 'right' : 'left';
+  if (left && right) return null;
+  // nessun punto campione esce di lato: si guarda dove sta il centro, solo se la figura è quasi tutta fuori
+  if (frameCrop(o, c, t, aspect)) return null;
+  return v(pose.pos).project(probeCam).x > 0 ? 'right' : 'left';
 }
 
 /** Distanza massima (m, in pianta) fra un oggetto e la linea di mira perché la camera lo "miri". */
@@ -745,7 +827,7 @@ export function guideLabelOf(s: AppState, o: SceneObject): string {
 }
 
 /** Spostamento di una figura senza metri: direzioni come si vedono nel video guida. */
-function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: boolean, tracked = false): string {
+function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: boolean, tracked = false, toward = ''): string {
   if (a.easing === 'hold') return '';
   const cam = cameraAt(s, a.time);
   const fwd = v(cam.target).sub(v(cam.pos)).setY(0).normalize();
@@ -768,12 +850,12 @@ function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: b
   // schermo possono non coincidere: niente "da destra a sinistra", si rimanda al video guida
   if (path.length && cameraMovingShare(s, a.time, b.time) > 0.5) {
     // avvicinarsi o allontanarsi resta vero anche con la camera in movimento; il lato no
-    const depth = Math.abs(along) > 0.5 ? `, ${path[0]}` : '';
+    const depth = `${Math.abs(along) > 0.5 ? `, ${path[0]}` : ''}${toward ? `, toward ${toward}` : ''}`;
     return `${first ? 'follows' : 'continues along'} the reference trajectory${depth}${turning ? `${depth ? ',' : ''} and ${turning}` : ''}${ease}. `
       + 'Preserve its changing screen position and distance from the camera as shown in the reference';
   }
   if (path.length) {
-    const route = `${first ? 'follows' : 'continues along'} the reference trajectory, ${path.length > 1 ? `${path[0]} while ${path.slice(1).join(' and ')}` : path[0]}`;
+    const route = `${first ? 'follows' : 'continues along'} the reference trajectory, ${path.length > 1 ? `${path[0]} while ${path.slice(1).join(' and ')}` : path[0]}${toward ? `, toward ${toward}` : ''}`;
     return `${route}${turning ? `, and ${turning}` : ''}${ease}`;
   }
   return turning ? `${turning}${ease}` : '';
@@ -830,7 +912,9 @@ function compilerContext(s: AppState) {
   const looks = (o: SceneObject, c: CameraState, t: number, named: string): string | null => {
     if (isMannequin(o)) {
       const crop = frameCrop(o, c, t, aspect);
-      const edge = crop && sideCutOf(s, o, t, aspect);
+      const edge = sideCutOf(s, o, t, aspect);
+      // dentro solo un pezzo della sagoma (un braccio, una spalla): in parte in campo, come nel manifest
+      if (!crop && edge) return `partial view${named ? ` of ${named}` : ''} at the ${edge} edge of the frame`;
       if (crop && edge) return `partial view${named ? ` of ${named}` : ''} at the ${edge} edge of the frame, ${sideOf(o, c, t)}, ${crop.facing}`;
       return crop && `${crop.size}${named ? ` of ${named}` : ''}, ${sideOf(o, c, t)}, ${crop.facing}${crop.cut ? `, ${crop.cut}` : ''}`;
     }
@@ -911,8 +995,14 @@ export function generateCompilerPrompt(s: AppState): string {
   if (outside.length) open += ` ${CAP(listOf(outside.map(charName), 'and'))} ${outside.length > 1 ? 'are' : 'is'} initially outside the frame.`;
   lines.push(open);
   // la posa dei personaggi (ferma per tutta la ripresa: Stage non ha ancora pose animate) e ciò su cui poggiano
+  const poseName = (x: SceneObject) => (figures.includes(x) ? short(x) : objectName(s, x, ORIGINAL));
   for (const o of figures.filter(isMannequin)) {
-    const p = poseSentence(s, o, x => (figures.includes(x) ? short(x) : objectName(s, x, ORIGINAL)));
+    // pose animate: posa di partenza qui, i cambi fra gli eventi in ordine di tempo
+    if (hasPoseAnimation(o)) {
+      lines.push(`${CAP(short(o))} starts in this pose: ${poseSentence(s, o, poseName, 0, true)}.`);
+      continue;
+    }
+    const p = poseSentence(s, o, poseName);
     if (p) lines.push(`${CAP(short(o))} keeps a static pose for the whole shot: ${p}.`);
   }
 
@@ -940,7 +1030,7 @@ export function generateCompilerPrompt(s: AppState): string {
       const subj = subjectObject(s);
       const onSubject = !!subj && aimsAt(s, subj, k.time) && aimsAt(s, subj, next.time);
       const sA = (onSubject && subjectInfo(s, k.time)) || aimed(k.camera);
-      const sB = (onSubject && subjectInfo(s, next.time)) || aimed(next.camera);
+      const sB = (onSubject && subjectInfo(s, next.time)) || aimed(k.camera);
       const w: Wording = { subject: !onSubject ? 'the center of the frame' : figures.includes(subj!) ? short(subj!) : objectName(s, subj!, ORIGINAL), compact: true };
       const keep = figureBusy(k.time, next.time) ? ` Preserve the changing relationship between the camera and the ${movingWord} shown in the reference.` : '';
       events.push({ t: k.time, order: 0, text: `From ${fmt(k.time)}s to ${fmt(next.time)}s, ${describeSegment(k, next, sA, sB, w)}.${keep}` });
@@ -953,7 +1043,8 @@ export function generateCompilerPrompt(s: AppState): string {
     const k = o.keys!;
     let firstMove = true;
     for (let i = 0; i < k.length - 1; i++) {
-      const text = describeFigureSegment(s, k[i], k[i + 1], firstMove, o === fol);
+      const near = towardOf(o, k[i], k[i + 1], figures);
+      const text = describeFigureSegment(s, k[i], k[i + 1], firstMove, o === fol, near ? short(near) : '');
       if (!text) continue;
       events.push({ t: k[i].time, order: 2 + rank, text: `From ${fmt(k[i].time)}s to ${fmt(k[i + 1].time)}s, ${firstMove ? charName(o) : short(o)} ${text}.` });
       firstMove = false;
@@ -965,6 +1056,10 @@ export function generateCompilerPrompt(s: AppState): string {
       const camGoing = camMoves && t0 < camEnd - 0.05 ? ` while the camera continues moving until ${fmt(camEnd)}s` : '';
       events.push({ t: t0, order: 2 + rank, text: `From ${fmt(t0)}s onward, ${charName(o)} remains stationary in the scene${camGoing}.` });
     }
+  });
+  // cambi di posa (pose animate)
+  figures.filter(isMannequin).forEach((o, rank) => {
+    for (const c of poseChanges(o)) events.push({ t: c.t0, order: 2 + rank, text: `From ${fmt(c.t0)}s to ${fmt(c.t1)}s, ${short(o)} ${poseChangeText(s, o, c, poseName)}.` });
   });
   // le forme che non sono figure non hanno movimenti descritti: il contratto v1 del Compiler trasferisce
   // solo camera e figure associate (un oggetto di scena che si muove va segnato come Soggetto)
@@ -1117,7 +1212,7 @@ export function generatePicturePrompt(s: AppState, kind: 'initial' | 'final' | '
   if (outside.length) frame += ` ${CAP(listOf(outside.map(charName), 'and'))} ${outside.length > 1 ? 'are' : 'is'} not in this frame.`;
   lines.push(frame);
   for (const o of figures.filter(f => isMannequin(f) && !outside.includes(f))) {
-    const p = poseSentence(s, o, x => (figures.includes(x) ? short(x) : objectName(s, x, ORIGINAL)));
+    const p = poseSentence(s, o, x => (figures.includes(x) ? short(x) : objectName(s, x, ORIGINAL)), time);
     if (p) lines.push(`Pose of ${short(o)}: ${p}.`);
   }
   return lines.join('\n');
