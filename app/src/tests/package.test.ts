@@ -5,6 +5,7 @@ import { crc32, makeZip, sha256 } from '../export/zip';
 import { buildManifest, type PackageAsset } from '../export/manifest';
 import { packageBlockers, sceneChanged } from '../export/package';
 import { generateCompilerPrompt } from '../export/prompt';
+import { t } from '../i18n';
 
 /** Lettore ZIP minimo per controllare l'archivio prodotto. */
 async function readZip(blob: Blob) {
@@ -95,7 +96,7 @@ describe('manifest v1 (due figure, una seduta, camera ferma)', () => {
     const m = buildManifest(store.getState(), full, meta);
     const [a, b] = m.figures;
     expect(a).toMatchObject({ id: MANNEQUIN_ID, name: 'Anna', guide_label: 'the red mannequin named "Anna"', kind: 'mannequin', color: 'red', mapping_required: true });
-    expect(a.initial_state).toMatchObject({ time_s: 0, presence: 'in_frame', pose: { id: 'sitChair', label: 'Seduto su una sedia' } });
+    expect(a.initial_state).toMatchObject({ time_s: 0, presence: 'in_frame', pose: { id: 'sitChair', label: t('pose.preset.sitChair') } });
     expect(a.final_state.time_s).toBe(5);
     expect(b.initial_state.pose?.description_en).toBe('standing upright with its arms relaxed at its sides');
     expect(m.extensions['stage.scene_objects']).toEqual([{ id: 'cubo-s', name: 'sofa', role: 'scene_object', guide_shape: 'the white box',
