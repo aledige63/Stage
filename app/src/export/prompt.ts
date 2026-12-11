@@ -3,6 +3,7 @@ import { applyToCamera } from '../engine/cameraOps';
 import { panDelta } from '../engine/interpolation';
 import { isMannequin, objectHeight, objectSize, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type ObjectRole, type SceneObject, type StyleState, type Vec3 } from '../store';
 import { describePose, poseMatters, postureOf, type Posture } from '../engine/poseText';
+import { framePresence } from './presence';
 import { baseCameraAt, bodyWorld, cameraAt, followMode, headTop, lockTarget, objectAt, objectMoves, subjectAt, toBaseAt } from '../engine/subjectMotion';
 
 // Descrive in inglese il movimento della timeline, tratto per tratto, per accompagnare
@@ -13,14 +14,14 @@ import { baseCameraAt, bodyWorld, cameraAt, followMode, headTop, lockTarget, obj
 const RAD = 180 / Math.PI;
 const v = (a: [number, number, number]) => new THREE.Vector3(...a);
 
-interface Subject {
+export interface Subject {
   pos: THREE.Vector3;
   /** gradi: direzione in cui guarda il manichino */
   facing: number;
 }
 
 /** Come il testo nomina il soggetto, e se toglie le precisazioni superflue. */
-interface Wording {
+export interface Wording {
   subject: string;
   compact: boolean;
 }
@@ -58,7 +59,7 @@ function sideDesc(c: CameraState, s: Subject, w: Wording) {
 
 const wrap = (a: number) => ((a + 540) % 360) - 180;
 
-const EASING_TEXT: Record<Easing, string> = {
+export const EASING_TEXT: Record<Easing, string> = {
   linear: 'at constant speed',
   in: 'starting slowly and accelerating',
   out: 'decelerating to a soft stop',
@@ -67,7 +68,7 @@ const EASING_TEXT: Record<Easing, string> = {
 };
 
 /** sA, sB: il soggetto all'inizio e alla fine del tratto (può essersi spostato). */
-function describeSegment(a: Keyframe, b: Keyframe, sA: Subject, sB: Subject, w: Wording): string {
+export function describeSegment(a: Keyframe, b: Keyframe, sA: Subject, sB: Subject, w: Wording): string {
   const A = a.camera;
   const B = b.camera;
   if (a.easing === 'hold') return 'the camera holds perfectly still';
@@ -251,7 +252,7 @@ export function roleOf(o: SceneObject): ObjectRole | 'character' {
 export const isNamedProp = (o: SceneObject) => roleOf(o) === 'prop' && !!o.label?.trim();
 
 /** "car" → "the car", "a red car" → "the red car", "Evoque" → "Evoque" (nome proprio). */
-function propRef(name: string) {
+export function propRef(name: string) {
   const n = name.trim().replace(/^(a|an|the)\s+/i, '');
   return /^[A-Z0-9]/.test(n) ? n : `the ${n}`;
 }
@@ -264,7 +265,7 @@ function propIndef(name: string) {
 }
 
 /** Misure di una forma che sta per qualcosa ("about 4.4 m long, 1.8 m wide and 1.5 m tall"), o ''. */
-function sizeText(o: SceneObject): string {
+export function sizeText(o: SceneObject): string {
   const d = objectSize(o, objectAt(o, 0).scale);
   if (!d) return '';
   const [long, wide] = d[0] >= d[2] ? [d[0], d[2]] : [d[2], d[0]];
@@ -300,7 +301,7 @@ function objectName(s: AppState, o: SceneObject, w: Wording) {
 }
 
 /** Il soggetto al tempo t, con il punto di riferimento all'altezza della testa; null senza soggetto. */
-function subjectInfo(s: AppState, t: number): Subject | null {
+export function subjectInfo(s: AppState, t: number): Subject | null {
   const p = subjectAt(s, t);
   const o = subjectObject(s);
   // altezza della testa con la posa: un soggetto accovacciato ha la testa più in basso
@@ -332,8 +333,43 @@ function probePoints(o: SceneObject, t: number): THREE.Vector3[] {
   return out;
 }
 
+/**
+ * Bordo laterale che taglia la figura, secondo la sagoma vera (la stessa presenza del manifest): la
+ * misura dell'inquadratura guarda solo dall'alto in basso, e "full shot" non deve promettere una
+ * figura intera quando un lato esce dal fotogramma. null se è intera, fuori campo o tagliata solo
+ * sopra o sotto (lo dice già frameCrop).
+ */
+export function sideCutOf(s: AppState, o: SceneObject, t: number, aspect: number): 'left' | 'right' | null {
+  if (framePresence(s, o, t) !== 'partially_in_frame') return null;
+  const crop = frameCrop(o, cameraAt(s, t), t, aspect);
+  if (crop?.cut) return null;
+  applyToCamera(probeCam, cameraAt(s, t), aspect);
+  probeCam.updateMatrixWorld();
+  const p = objectAt(o, t).pos;
+  return new THREE.Vector3(...p).project(probeCam).x > 0 ? 'right' : 'left';
+}
+
+/** Distanza massima (m, in pianta) fra un oggetto e la linea di mira perché la camera lo "miri". */
+export const AIM_TOLERANCE_M = 0.4;
+
+/**
+ * La camera mira davvero l'oggetto al tempo t: target agganciato a lui, oppure linea di mira che gli
+ * passa entro AIM_TOLERANCE_M in pianta, davanti alla camera. Serve a non attribuire un dolly o
+ * un'orbita al soggetto principale solo perché è quello selezionato.
+ */
+export function aimsAt(s: AppState, o: SceneObject, t: number): boolean {
+  if (s.lock.enabled && lockTarget(s) === o) return true;
+  const c = cameraAt(s, t);
+  const p = objectAt(o, t).pos;
+  const dir = new THREE.Vector2(c.target[0] - c.pos[0], c.target[2] - c.pos[2]);
+  if (dir.lengthSq() < 1e-9) return false;
+  dir.normalize();
+  const rel = new THREE.Vector2(p[0] - c.pos[0], p[2] - c.pos[2]);
+  return rel.dot(dir) > 0 && Math.abs(rel.x * dir.y - rel.y * dir.x) < AIM_TOLERANCE_M;
+}
+
 /** Posizione dell'oggetto nell'inquadratura al tempo t, o null se è fuori campo. */
-function framePosition(s: AppState, o: SceneObject, t: number, aspect: number): { x: number } | null {
+export function framePosition(s: AppState, o: SceneObject, t: number, aspect: number): { x: number } | null {
   applyToCamera(probeCam, cameraAt(s, t), aspect);
   probeCam.updateMatrixWorld();
   let sum = 0;
@@ -360,7 +396,7 @@ interface Crop {
  * Inquadratura di una figura come appare davvero: quanta parte del corpo resta dentro i bordi
  * (dai piedi alla testa) e verso dove guarda. null se è fuori campo.
  */
-function frameCrop(o: SceneObject, c: CameraState, t: number, aspect: number): Crop | null {
+export function frameCrop(o: SceneObject, c: CameraState, t: number, aspect: number): Crop | null {
   applyToCamera(probeCam, c, aspect);
   probeCam.updateMatrixWorld();
   const pose = objectAt(o, t);
@@ -423,7 +459,7 @@ function frameCrop(o: SceneObject, c: CameraState, t: number, aspect: number): C
  * Entrate e uscite dall'inquadratura (quelle che durano meno di un quarto di secondo si ignorano).
  * Il lato è quello del bordo da cui entra o da cui esce.
  */
-function frameChanges(s: AppState, o: SceneObject, aspect: number) {
+export function frameChanges(s: AppState, o: SceneObject, aspect: number) {
   const step = 1 / s.fps;
   const samples: { t: number; pos: { x: number } | null }[] = [];
   for (let t = 0; t <= s.duration + 1e-6; t += step) samples.push({ t, pos: framePosition(s, o, t, aspect) });
@@ -444,14 +480,14 @@ function frameChanges(s: AppState, o: SceneObject, aspect: number) {
 }
 
 /** Senza soggetto, orbite e avvicinamenti si misurano rispetto al punto mirato. */
-const aimed = (c: CameraState): Subject => ({ pos: v(c.target), facing: 0 });
+export const aimed = (c: CameraState): Subject => ({ pos: v(c.target), facing: 0 });
 
 // ---------------------------------------------------------------------------
 // Inseguimento: la camera viaggia con un oggetto; i suoi tratti si descrivono rispetto a lui
 // ---------------------------------------------------------------------------
 
 /** Oggetto seguito dalla camera, se si vede e si muove davvero. */
-function followed(s: AppState): SceneObject | null {
+export function followed(s: AppState): SceneObject | null {
   const o = lockTarget(s);
   return followMode(s) !== 'off' && o && !o.hidden && objectMoves(o) ? o : null;
 }
@@ -468,7 +504,7 @@ function relInfo(s: AppState, t: number, base: CameraState): Subject {
 }
 
 /** La frase dell'inseguimento e i tratti in cui la camera cambia inquadratura rispetto all'oggetto. */
-function followEvents(s: AppState, o: SceneObject, name: string, w: Wording) {
+export function followEvents(s: AppState, o: SceneObject, name: string, w: Wording) {
   const out: { t: number; text: string }[] = [];
   const c0 = cameraAt(s, 0);
   const p0 = objectAt(o, 0);
@@ -671,7 +707,7 @@ const CAP = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const fmt = (t: number) => t.toFixed(1);
 
 /** Angolo della camera come aggettivo: "eye-level", "high-angle", ... */
-function angleAdj(c: CameraState) {
+export function angleAdj(c: CameraState) {
   return {
     'eye level': 'eye-level',
     'high angle looking down': 'high-angle',
@@ -744,7 +780,7 @@ function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: b
 }
 
 /** Quota del tratto [t0, t1] in cui la camera è in movimento (0..1). */
-function cameraMovingShare(s: AppState, t0: number, t1: number) {
+export function cameraMovingShare(s: AppState, t0: number, t1: number) {
   // con l'inseguimento la camera si muove insieme all'oggetto seguito
   const fol = followed(s);
   if (fol && fol.keys!.some((k, i) => i < fol.keys!.length - 1 && k.easing !== 'hold' && k.time < t1 && fol.keys![i + 1].time > t0)) return 1;
@@ -794,6 +830,8 @@ function compilerContext(s: AppState) {
   const looks = (o: SceneObject, c: CameraState, t: number, named: string): string | null => {
     if (isMannequin(o)) {
       const crop = frameCrop(o, c, t, aspect);
+      const edge = crop && sideCutOf(s, o, t, aspect);
+      if (crop && edge) return `partial view${named ? ` of ${named}` : ''} at the ${edge} edge of the frame, ${sideOf(o, c, t)}, ${crop.facing}`;
       return crop && `${crop.size}${named ? ` of ${named}` : ''}, ${sideOf(o, c, t)}, ${crop.facing}${crop.cut ? `, ${crop.cut}` : ''}`;
     }
     if (!framePosition(s, o, t, aspect)) return null;
@@ -898,10 +936,12 @@ export function generateCompilerPrompt(s: AppState): string {
         events.push({ t: k.time, order: 0, text: `From ${fmt(k.time)}s to ${fmt(next.time)}s, ${still}.` });
         return;
       }
+      // il movimento si attribuisce al soggetto solo se la camera lo mira davvero
       const subj = subjectObject(s);
-      const sA = subjectInfo(s, k.time) ?? aimed(k.camera);
-      const sB = subjectInfo(s, next.time) ?? aimed(k.camera);
-      const w: Wording = { subject: subj && figures.includes(subj) ? short(subj) : subj ? objectName(s, subj, ORIGINAL) : 'the center of the scene', compact: true };
+      const onSubject = !!subj && aimsAt(s, subj, k.time) && aimsAt(s, subj, next.time);
+      const sA = (onSubject && subjectInfo(s, k.time)) || aimed(k.camera);
+      const sB = (onSubject && subjectInfo(s, next.time)) || aimed(next.camera);
+      const w: Wording = { subject: !onSubject ? 'the center of the frame' : figures.includes(subj!) ? short(subj!) : objectName(s, subj!, ORIGINAL), compact: true };
       const keep = figureBusy(k.time, next.time) ? ` Preserve the changing relationship between the camera and the ${movingWord} shown in the reference.` : '';
       events.push({ t: k.time, order: 0, text: `From ${fmt(k.time)}s to ${fmt(next.time)}s, ${describeSegment(k, next, sA, sB, w)}.${keep}` });
     });
@@ -1018,7 +1058,7 @@ const GUIDE_KIND: Record<Exclude<ObjectKind, 'importato' | 'manichino'>, string>
  * Ingombro dell'oggetto nell'inquadratura: se è tutto dentro (gli 8 spigoli) e il centro orizzontale
  * della parte visibile (-1 sinistra .. 1 destra).
  */
-function boxInFrame(o: SceneObject, c: CameraState, t: number, aspect: number) {
+export function boxInFrame(o: SceneObject, c: CameraState, t: number, aspect: number) {
   applyToCamera(probeCam, c, aspect);
   probeCam.updateMatrixWorld();
   const p = objectAt(o, t);
@@ -1040,7 +1080,7 @@ function boxInFrame(o: SceneObject, c: CameraState, t: number, aspect: number) {
   return { whole, x: lo <= hi ? (lo + hi) / 2 : 0 };
 }
 
-function dutchText(c: CameraState) {
+export function dutchText(c: CameraState) {
   return Math.abs(c.roll) > 3 ? `, ${Math.round(Math.abs(c.roll))}-degree dutch angle` : '';
 }
 

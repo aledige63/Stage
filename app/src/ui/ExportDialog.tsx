@@ -6,6 +6,7 @@ import { DEFAULT_TOKENS, generateCompilerPrompt, generatePicturePrompt, generate
 import { pickSaveTarget, sanitizeFileName } from '../export/files';
 import { compilerChecks } from '../export/compilerChecks';
 import { exportPackage, packageBlockers, type PackageParts } from '../export/package';
+import { composeDescription, generateSceneDescription } from '../export/sceneDescription';
 import { useT, type TKey } from '../i18n';
 import { SubjectPicker } from './Panel';
 
@@ -116,7 +117,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [tokens, setTokens] = useState(readTokens);
   const [ref2vaKey, setRef2vaKey] = useState(0);
   const [stillKind, setStillKind] = useState<StillKind>('initial');
-  const [parts, setParts] = useState<PackageParts>({ video: true, opening: true, closing: true, project: true });
+  const [parts, setParts] = useState<PackageParts>({ video: true, opening: true, closing: true, project: true, description: false });
   // testo Compiler come appare nel riquadro (null = non toccato: il pacchetto lo rigenera)
   const compilerText = useRef<{ text: string; generatedFrom: string } | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -267,6 +268,10 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             ))}
           </div>
         </PromptBox>
+        {/* anteprima della descrizione autonoma (nel pacchetto entra quella generata, non questa copia) */}
+        <PromptBox collapsed title="ex.sceneDesc" note="ex.sceneDescNote" rows={10} fileName={baseName + '_scene_action.txt'}
+          make={() => { const st = store.getState(); const d = generateSceneDescription(st); return `${composeDescription(st, d)}\n\n[${d.completeness}${d.limitations.length ? `: ${d.limitations.map(l => l.text_en).join(' ')}` : ''}]`; }}
+          setStatus={setStatus} counter />
         {/* la chiave ricrea il testo quando cambiano i segnaposto */}
         <PromptBox key={ref2vaKey} collapsed title="ex.ref2va" note="ex.ref2vaNote" rows={12} fileName={baseName + '_ref2va.txt'}
           make={() => generateRef2vaPrompt(store.getState(), tokens)} setStatus={setStatus}>
@@ -280,7 +285,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <h3>{t('pkg.title')}</h3>
           <p className="muted">{t('pkg.note')}</p>
           <div className="row">
-            {(['video', 'opening', 'closing', 'project'] as (keyof PackageParts)[]).map(k => (
+            {(['video', 'opening', 'closing', 'project', 'description'] as (keyof PackageParts)[]).map(k => (
               <label key={k} className="check">
                 <input type="checkbox" checked={parts[k]} disabled={busy} onChange={e => setParts({ ...parts, [k]: e.target.checked })} />
                 {t(`pkg.part.${k}`)}

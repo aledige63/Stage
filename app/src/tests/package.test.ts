@@ -122,15 +122,23 @@ describe('manifest v1 (due figure, una seduta, camera ferma)', () => {
 
   it('testo modificato a mano: dichiarato', () => {
     expect(buildManifest(store.getState(), full, { ...meta, videoTextEdited: true }).extensions['stage.texts']['video-text']).toBe('edited_by_user');
+    // descrizione autonoma: estensione solo se l'asset c'è
+    const refs = { figure_ids: [MANNEQUIN_ID], scene_object_ids: ['cubo-s'] };
+    expect(buildManifest(store.getState(), full, { ...meta, sceneDescription: refs }).extensions['stage.scene_description']).toBeUndefined();
+    const withDesc = [...full, asset('scene-description', 'json', 'prompts/scene_action_en.json'), asset('scene-description-text', 'text', 'prompts/scene_action_en.txt')];
+    const m = buildManifest(store.getState(), withDesc, { ...meta, sceneDescription: refs });
+    expect(m.extensions['stage.scene_description']).toEqual({ version: 1, asset_id: 'scene-description', text_asset_id: 'scene-description-text', ...refs });
+    expect(m.extensions['stage.texts']['scene-description-text']).toBe('generated');
+    expect(m.guides.map(g => g.asset_id)).not.toContain('scene-description');
   });
 });
 
 describe('controlli prima del pacchetto', () => {
-  const parts = { video: true, opening: true, closing: true, project: false };
+  const parts = { video: true, opening: true, closing: true, project: false, description: false };
   it('nessuna guida, etichette in conflitto, testo modificato su una scena cambiata', () => {
     const st = store.getState();
     expect(packageBlockers(st, parts)).toEqual([]);
-    expect(packageBlockers(st, { video: false, opening: false, closing: false, project: true })).toHaveLength(1);
+    expect(packageBlockers(st, { video: false, opening: false, closing: false, project: true, description: true })).toHaveLength(1);
     const gen = generateCompilerPrompt(st);
     expect(packageBlockers(st, parts, { text: gen + ' Extra.', generatedFrom: gen })).toEqual([]);
     setState({ duration: 6 });

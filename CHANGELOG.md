@@ -5,6 +5,31 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 
 ## [Unreleased]
 
+### Added
+- **Standalone scene description** for the MiniMax Compiler's "description only" import: an English
+  text that works without the guide video or images. It describes the opening composition (where each
+  figure is in the frame and which way it faces), poses and what a seated figure sits on, scene
+  objects with their size, every movement with its start, distance in meters, average speed and stop
+  times, and the camera (opening framing, moves, final framing, handheld shake). It never mentions
+  mannequins, shape colors, the grid or a reference video. It is stored as parts with references by ID
+  to the package's figures and scene objects, each part tagged `composition`, `action` or `camera`,
+  so the camera sentences can be left out without rewriting the rest. The description declares
+  whether it is `complete`, `approximate` or `incomplete`, and lists the limits it knows about. In the
+  Export dialog, **Standalone scene description** (off by default) adds
+  `prompts/scene_action_en.json` and a readable `prompts/scene_action_en.txt` to the package. A
+  collapsed box shows the composed text with its completeness. The agreed limits (10,000
+  characters, 256 KiB, 512 parts) are checked before export, with no truncation.
+
+### Changed
+- **A figure cut by the left or right edge of the frame is no longer called a "full shot"**: the
+  opening and final framing now follow the figure's real outline, the same check as the package's
+  presence. The Compiler prompt, the guide image texts and the standalone description say
+  "partial view of … at the right edge of the frame".
+- **Camera moves are attributed to the main subject only when the camera is aimed at it** (locked
+  target, or the line of sight passing close to it). Otherwise the Compiler prompt and the
+  standalone description say "dollies in toward the center of the frame" instead of naming the
+  selected character.
+
 ## [0.10.50] — 2026-12-11
 
 ### Changed

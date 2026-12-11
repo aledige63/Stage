@@ -7,6 +7,7 @@ import { compilerChecks } from './compilerChecks';
 import { exportFrames } from './compilerData';
 import { buildManifest, mediaDescriptions, type AssetId, type PackageAsset } from './manifest';
 import { makeZip, sha256, type ZipEntry } from './zip';
+import { composeDescription, descriptionOverLimits, descriptionRefs, generateSceneDescription } from './sceneDescription';
 
 /**
  * Pacchetto Stage → Compiler (ZIP v1). Un'unica istantanea della scena, presa all'avvio: testi e
@@ -20,6 +21,8 @@ export interface PackageParts {
   opening: boolean;
   closing: boolean;
   project: boolean;
+  /** descrizione autonoma della scena (JSON a parti + TXT di consultazione), facoltativa */
+  description: boolean;
 }
 
 /** Ciò che cambia video, immagini o testi (le preferenze di vista no). */
@@ -37,6 +40,8 @@ export function packageBlockers(s: AppState, parts: PackageParts, videoText?: { 
     // testo modificato a mano e scena cambiata dopo: va rivisto o rigenerato
     if (videoText.text !== videoText.generatedFrom && videoText.generatedFrom !== generateCompilerPrompt(s)) out.push(t('pkg.textStale'));
   }
+  // limiti concordati per la descrizione: niente troncamenti
+  if (parts.description && descriptionOverLimits(s, generateSceneDescription(s)).length) out.push(t('pkg.descLong'));
   return out;
 }
 
@@ -91,6 +96,16 @@ export async function exportPackage(opts: {
       files.push({ id: 'closing-image', path: 'media/closing.png', kind: 'image', mime: 'image/png', data: await bytesOf(out.blob), extra: { ...media, description_en: desc.closing } });
       text('closing-text', 'prompts/closing_guide.txt', generatePicturePrompt(snap, 'final', f.sceneTime(f.count - 1)));
     }
+    // descrizione autonoma: stessa istantanea dei testi; il TXT è solo per consultazione
+    const description = opts.parts.description ? generateSceneDescription(snap) : null;
+    if (description) {
+      files.push({ id: 'scene-description', path: 'prompts/scene_action_en.json', kind: 'json', mime: 'application/json', data: enc.encode(JSON.stringify(description, null, 2)) });
+      files.push({
+        id: 'scene-description-text', path: 'prompts/scene_action_en.txt', kind: 'text', mime: 'text/plain; charset=utf-8',
+        data: enc.encode(composeDescription(snap, description)),
+        extra: { description_en: 'Readable copy of prompts/scene_action_en.json with Stage names, for consultation only; the JSON is authoritative.' },
+      });
+    }
     if (opts.parts.project) {
       files.push({ id: 'project', path: 'auxiliary/project.stage.json', kind: 'json', mime: 'application/json', data: enc.encode(JSON.stringify(projectFileOf(snap), null, 2)) });
     }
@@ -102,7 +117,10 @@ export async function exportPackage(opts: {
       assets.push({ id: x.id, path: x.path, kind: x.kind, mime_type: x.mime, bytes: x.data.length, sha256: await sha256(x.data), ...x.extra });
     }
     const videoTextEdited = !!opts.videoText && opts.videoText.text !== opts.videoText.generatedFrom;
-    const manifest = buildManifest(snap, assets, { exportId: crypto.randomUUID(), createdAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), videoTextEdited });
+    const manifest = buildManifest(snap, assets, {
+      exportId: crypto.randomUUID(), createdAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), videoTextEdited,
+      ...(description ? { sceneDescription: descriptionRefs(description) } : {}),
+    });
     check();
     const entries: ZipEntry[] = [{ path: 'manifest.json', data: enc.encode(JSON.stringify(manifest, null, 2)) }, ...files.map(x => ({ path: x.path, data: x.data }))];
     const blob = makeZip(entries);

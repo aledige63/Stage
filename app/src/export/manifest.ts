@@ -9,7 +9,8 @@ import { compilerFigures, guideLabelOf, guideNameOf, isNamedProp } from './promp
  * dall'istantanea `s` e dai file già prodotti (byte e SHA-256 calcolati prima). I testi dell'interfaccia restano fuori: campi e valori in inglese.
  */
 
-export type AssetId = 'video-main' | 'video-text' | 'opening-image' | 'opening-text' | 'closing-image' | 'closing-text' | 'project';
+export type AssetId = 'video-main' | 'video-text' | 'opening-image' | 'opening-text' | 'closing-image' | 'closing-text' | 'project'
+  | 'scene-description' | 'scene-description-text';
 
 export interface PackageAsset {
   id: AssetId;
@@ -29,6 +30,8 @@ export interface ManifestMeta {
   createdAt: string;
   /** testo Video modificato a mano nella finestra Esporta */
   videoTextEdited: boolean;
+  /** riferimenti della descrizione autonoma, se il pacchetto la contiene */
+  sceneDescription?: { figure_ids: string[]; scene_object_ids: string[] };
 }
 
 const KIND_EN: Record<string, string> = {
@@ -146,6 +149,14 @@ export function buildManifest(s: AppState, assets: PackageAsset[], meta: Manifes
     figures: figures.map(o => figureEntry(s, o)),
     extensions: {
       ...(props.length ? { 'stage.scene_objects': props } : {}),
+      ...(meta.sceneDescription && has('scene-description') ? {
+        'stage.scene_description': {
+          version: 1,
+          asset_id: 'scene-description',
+          ...(has('scene-description-text') ? { text_asset_id: 'scene-description-text' } : {}),
+          ...meta.sceneDescription,
+        },
+      } : {}),
       'stage.texts': texts,
       'stage.presence_method': {
         method: 'mesh_frustum',
