@@ -31,6 +31,19 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   ("Marco moves toward Anna, …").
 
 ### Changed
+- **Stand-up and sit-down spread over their time**: the natural curve now runs on the segment's own
+  linear time instead of the keyframe easing, which it already includes. With both, most of the rise
+  fell in a fifth of the segment.
+- **Natural stand-up and sit-down in the guide**: between a seated and a standing keyframe the
+  mannequin no longer opens all its joints at once. It leans forward from the hips and brings its
+  weight over its feet, then straightens its legs and its back, with the feet planted on the floor.
+  Sitting down follows the same movement in reverse. The texts do not change.
+- **Feet stay flat**: the mannequin has an automatic ankle, so the feet stay flat on the floor when
+  the shin leans (crouching, walking, getting up). When kneeling the feet still follow the shin.
+- **Standing up or sitting down in place**: getting up from a seat moves the hips forward over the
+  feet. A shift of up to 0.6 m during a stand-up or sit-down is now part of the pose change, and the
+  texts no longer describe it as a separate movement. A turn in the same stretch is still described,
+  and so is a larger shift.
 - **A figure cut by the left or right edge of the frame is no longer called a "full shot"**: the
   opening and final framing now follow the figure's real outline, the same check as the package's
   presence. The Compiler prompt, the guide image texts and the standalone description say

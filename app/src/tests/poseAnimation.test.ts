@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CAMERA, DEFAULT_STYLE, MANNEQUIN_ID, setState, store, type ObjectKey, type SceneObject } from '../store';
 import { POSE_PRESETS } from '../engine/pose';
-import { bodyPoseAt, currentPose, hasPoseAnimation } from '../engine/subjectMotion';
+import { bodyPoseAt, bodyWorld, currentPose, hasPoseAnimation, objectAt } from '../engine/subjectMotion';
 import { postureChange } from '../engine/poseText';
 import { generateCompilerPrompt, generatePrompt } from '../export/prompt';
 import { composeDescription, generateSceneDescription } from '../export/sceneDescription';
@@ -36,8 +36,9 @@ describe('pose animate', () => {
     expect(hasPoseAnimation(marco)).toBe(false);
     expect(bodyPoseAt(anna, 1)).toEqual(sit);
     const mid = bodyPoseAt(anna, 3.5)!;
-    expect(mid.lKnee).toBeGreaterThan(0);
-    expect(mid.lKnee).toBeLessThan(sit.lKnee!);
+    // le braccia passano gradualmente dalla posa di partenza a quella di arrivo
+    expect(mid.lElbow).toBeGreaterThan(0);
+    expect(mid.lElbow).toBeLessThan(sit.lElbow!);
     expect(bodyPoseAt(anna, 5) ?? {}).toEqual({});
     // senza pose nei keyframe resta la posa fissa (progetti di prima)
     const old: SceneObject = { ...anna, keys: anna.keys!.map(({ pose: _p, ...k }) => k) };
@@ -93,5 +94,41 @@ describe('pose animate', () => {
     const original = generatePrompt(s);
     expect(original).toContain('Anna starts in this pose:');
     expect(original).toContain('From 3.0s to 4.0s, Anna stands up from the sofa');
+  });
+  it('alzarsi sul posto: il bacino che avanza sopra i piedi fa parte del cambio di posa', () => {
+    const at = (z: number): SceneObject => ({ ...anna, keys: [key('a0', 0, -0.7, 25, 'linear', sit), key('a1', 2, -0.7, 25, 'inout', sit), { ...key('a2', 3, -0.7, 25, 'linear', {}), pos: [-0.7, 0, z] }] });
+    setState({ objects: [at(0.4), sofa], duration: 5 });
+    const text = () => composeDescription(store.getState(), generateSceneDescription(store.getState()));
+    const c = generateCompilerPrompt(store.getState());
+    expect(c).toContain('stands up from the sofa');
+    expect(c).not.toContain('reference trajectory');
+    expect(text()).not.toContain('moves');
+    expect(text()).toContain('stays still');
+    // uno spostamento vero resta descritto
+    setState({ objects: [at(1.2), sofa] });
+    expect(text()).toContain('moves');
+    expect(generateCompilerPrompt(store.getState())).toContain('reference trajectory');
+  });
+  it('alzata naturale: busto in avanti a metà, gambe dopo, piedi piantati; la seduta al contrario', () => {
+    const up: SceneObject = { ...anna, keys: [key('a0', 0, 0, 0, 'linear', sit), key('a1', 2, 0, 0, 'inout', sit), { ...key('a2', 3, 0, 0, 'linear', {}), pos: [0, 0, 0.4] }] };
+    // nel primo terzo il busto si piega e le gambe sono ancora sedute
+    const early = bodyPoseAt(up, 2.45)!;
+    expect(early.torsoBend!).toBeGreaterThan(20);
+    expect(early.lKnee!).toBeGreaterThan(80);
+    expect(bodyPoseAt(up, 3)).toEqual({});
+    // i piedi restano dove sono per tutta l'alzata
+    const feet = [2, 2.2, 2.4, 2.5, 2.6, 2.8, 3].map(t => bodyWorld(up, t, [[0.1, 0.05, 0]])[0].z);
+    expect(Math.max(...feet) - Math.min(...feet)).toBeLessThan(0.05);
+    expect(objectAt(up, 2.2).pos[2]).toBeLessThan(0.2);
+    // la distensione è distribuita: le ginocchia passano dal 90% al 10% in almeno un terzo del segmento
+    // (l'easing del keyframe non si somma alla curva naturale)
+    const k0 = bodyPoseAt(up, 2)!.lKnee!;
+    const ts = Array.from({ length: 101 }, (_, i) => 2 + i / 100);
+    const t90 = ts.find(t => (bodyPoseAt(up, t)!.lKnee ?? 0) < 0.9 * k0)!;
+    const t10 = ts.find(t => (bodyPoseAt(up, t)!.lKnee ?? 0) < 0.1 * k0)!;
+    expect(t10 - t90).toBeGreaterThan(0.33);
+    // seduta: stessa curva al contrario
+    const down: SceneObject = { ...anna, keys: [{ ...key('d0', 0, 0, 0, 'inout', {}), pos: [0, 0, 0.4] }, key('d1', 1, 0, 0, 'linear', sit)] };
+    expect(bodyPoseAt(down, 0.55)!.torsoBend!).toBeCloseTo(bodyPoseAt(up, 2.45)!.torsoBend!, 5);
   });
 });

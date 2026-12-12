@@ -53,7 +53,9 @@ export function buildMannequin(mat: THREE.Material): THREE.Group {
     add(hip, cap(0.07, 0.36), 0, -0.19, 0);
     const knee = joint(hip, `${side}Knee`, 0, -0.4, 0);
     add(knee, cap(0.055, 0.34), 0, -0.2, 0);
-    add(knee, new THREE.BoxGeometry(0.1, 0.06, 0.24), 0, -0.47, 0.05);
+    // caviglia: tiene il piede piatto quando lo stinco si inclina (vedi applyPose)
+    const ankle = joint(knee, `${side}Ankle`, 0, -0.44, 0);
+    add(ankle, new THREE.BoxGeometry(0.1, 0.06, 0.24), 0, -0.03, 0.05);
   }
 
   // sagome sostitutive: segnano solo posizione e ingombro (il blocco anche la direzione)

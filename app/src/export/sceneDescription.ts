@@ -4,7 +4,7 @@ import { describePose, postureOf, type Posture } from '../engine/poseText';
 import { framePresence } from './presence';
 import { bodyPoseAt, cameraAt, hasPoseAnimation, lockTarget, objectMoves } from '../engine/subjectMotion';
 import {
-  EASING_TEXT, aimed, aimsAt, poseChangeText, poseChanges, towardOf, angleAdj, boxInFrame, cameraMovingShare, compilerFigures, describeSegment, dutchText, followEvents,
+  EASING_TEXT, aimed, aimsAt, poseChangeText, poseChanges, postureStep, towardOf, angleAdj, boxInFrame, cameraMovingShare, compilerFigures, describeSegment, dutchText, followEvents,
   followed, frameChanges, frameCrop, framePosition, givenNameOf, guideLabelOf, isNamedProp, propRef, sideCutOf, sizeText,
   subjectInfo, supportOf, type Wording,
 } from './prompt';
@@ -172,7 +172,8 @@ export function generateSceneDescription(s: AppState): SceneDescription {
       const a = k[i];
       const b = k[i + 1];
       if (a.easing === 'hold') continue;
-      const d = v(b.pos).sub(v(a.pos));
+      // alzarsi o sedersi sposta un poco il bacino: fa parte del cambio di posa
+      const d = postureStep(o, a, b) ? new THREE.Vector3() : v(b.pos).sub(v(a.pos));
       const along = d.dot(fwd0);
       const side = d.dot(right0);
       const moves: string[] = [];

@@ -4,7 +4,7 @@ import { panDelta } from '../engine/interpolation';
 import { isMannequin, objectHeight, objectSize, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type ObjectRole, type SceneObject, type StyleState, type Vec3 } from '../store';
 import { describePose, poseMatters, postureChange, postureOf, type Posture } from '../engine/poseText';
 import { framePresence } from './presence';
-import { baseCameraAt, bodyPoseAt, bodyWorld, hasPoseAnimation, keyBodyPose, cameraAt, followMode, headTop, lockTarget, objectAt, objectMoves, subjectAt, toBaseAt } from '../engine/subjectMotion';
+import { baseCameraAt, bodyPoseAt, bodyWorld, hasPoseAnimation, keyBodyPose, postureStep, cameraAt, followMode, headTop, lockTarget, objectAt, objectMoves, subjectAt, toBaseAt } from '../engine/subjectMotion';
 
 // Descrive in inglese il movimento della timeline, tratto per tratto, per accompagnare
 // il video guida in MiniMax H3. Tre versioni: quella originale, da usare così com'è; quella per il
@@ -208,6 +208,8 @@ export function poseSentence(s: AppState, o: SceneObject, name: (x: SceneObject)
   const verb = SUPPORT_VERB[postureOf(pose) as Exclude<Posture, 'standing'>];
   return `${describePose(pose)}${usable && verb ? `, ${verb} ${name(usable)}` : ''}`;
 }
+
+export { postureStep };
 
 /** Tratti in cui un manichino cambia posa (pose animate), con le pose di partenza e di arrivo. */
 export function poseChanges(o: SceneObject) {
@@ -609,9 +611,9 @@ export function followEvents(s: AppState, o: SceneObject, name: string, w: Wordi
 }
 
 /** Spostamento di un oggetto, descritto rispetto alla camera all'inizio del tratto. */
-function describeObjectSegment(s: AppState, name: string, a: ObjectKey, b: ObjectKey, tracked = false): string {
+function describeObjectSegment(s: AppState, name: string, a: ObjectKey, b: ObjectKey, tracked = false, inPlace = false): string {
   if (a.easing === 'hold') return '';
-  const d = v(b.pos).sub(v(a.pos));
+  const d = inPlace ? new THREE.Vector3() : v(b.pos).sub(v(a.pos));
   const moves: string[] = [];
   if (tracked) {
     // seguito dalla camera: rispetto a dove guarda l'oggetto (verso la camera non avrebbe senso)
@@ -706,7 +708,7 @@ function movementLines(s: AppState, wording: Wording): string[] {
     const k = o.keys!;
     const name = objectName(s, o, w);
     for (let i = 0; i < k.length - 1; i++) {
-      const text = describeObjectSegment(s, name, k[i], k[i + 1], o === fol);
+      const text = describeObjectSegment(s, name, k[i], k[i + 1], o === fol, postureStep(o, k[i], k[i + 1]));
       if (text) events.push({ t: k[i].time, order: 2 + rank, text: `From ${k[i].time.toFixed(1)}s to ${k[i + 1].time.toFixed(1)}s ${text}.` });
     }
   });
@@ -827,12 +829,12 @@ export function guideLabelOf(s: AppState, o: SceneObject): string {
 }
 
 /** Spostamento di una figura senza metri: direzioni come si vedono nel video guida. */
-function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: boolean, tracked = false, toward = ''): string {
+function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: boolean, tracked = false, toward = '', inPlace = false): string {
   if (a.easing === 'hold') return '';
   const cam = cameraAt(s, a.time);
   const fwd = v(cam.target).sub(v(cam.pos)).setY(0).normalize();
   const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-  const d = v(b.pos).sub(v(a.pos));
+  const d = inPlace ? new THREE.Vector3() : v(b.pos).sub(v(a.pos));
   const along = d.dot(fwd);
   const side = d.dot(right);
   const path: string[] = [];
@@ -1043,8 +1045,9 @@ export function generateCompilerPrompt(s: AppState): string {
     const k = o.keys!;
     let firstMove = true;
     for (let i = 0; i < k.length - 1; i++) {
-      const near = towardOf(o, k[i], k[i + 1], figures);
-      const text = describeFigureSegment(s, k[i], k[i + 1], firstMove, o === fol, near ? short(near) : '');
+      const inPlace = postureStep(o, k[i], k[i + 1]);
+      const near = inPlace ? null : towardOf(o, k[i], k[i + 1], figures);
+      const text = describeFigureSegment(s, k[i], k[i + 1], firstMove, o === fol, near ? short(near) : '', inPlace);
       if (!text) continue;
       events.push({ t: k[i].time, order: 2 + rank, text: `From ${fmt(k[i].time)}s to ${fmt(k[i + 1].time)}s, ${firstMove ? charName(o) : short(o)} ${text}.` });
       firstMove = false;

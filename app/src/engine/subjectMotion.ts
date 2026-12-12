@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { MANNEQUIN_HEIGHT, objectHeight, subjectObject, type AppState, type CameraState, type FollowMode, type ObjectKey, type ObjectPose, type SceneObject, type SubjectPose, type Vec3 } from '../store';
 import { EASE, evaluate } from './interpolation';
-import { lerpPose, posePoints, unposePoint, type MannequinPose } from './pose';
+import { cleanPose, lerpPose, posePoints, poseValue, unposePoint, type MannequinPose } from './pose';
+import { postureChange, postureOf } from './poseText';
 
 // Movimento degli oggetti nel tempo (ognuno con la sua timeline) e camera che, se agganciata,
 // resta puntata su un punto del soggetto principale.
@@ -29,7 +30,100 @@ export function evaluatePose(keys: ObjectKey[], t: number): ObjectPose {
 
 /** Posa dalla timeline dell'oggetto o, senza keyframe, quella fissa. */
 export function objectAt(o: SceneObject, t: number): ObjectPose {
-  return o.keys?.length ? evaluatePose(o.keys, t) : { pos: o.pos, rot: o.rot, scale: o.scale };
+  if (!o.keys?.length) return { pos: o.pos, rot: o.rot, scale: o.scale };
+  const p = evaluatePose(o.keys, t);
+  // alzarsi o sedersi: il bacino avanza (o arretra) quanto serve a tenere i piedi piantati
+  const seg = segmentAt(o.keys, t);
+  if (seg && postureStep(o, seg.a, seg.b)) {
+    const f0 = feetAhead(keyBodyPose(o, seg.a));
+    const f1 = feetAhead(keyBodyPose(o, seg.b));
+    if (Math.abs(f1 - f0) > 0.05) {
+      const g = Math.min(1, Math.max(0, (feetAhead(bodyPoseAt(o, t)) - f0) / (f1 - f0)));
+      return { ...p, pos: lerp3(seg.a.pos, seg.b.pos, g) };
+    }
+  }
+  return p;
+}
+
+/** Il tratto di keyframe che contiene t (strettamente dentro), o null. */
+function segmentAt(keys: ObjectKey[], t: number): { a: ObjectKey; b: ObjectKey; e: number } | null {
+  if (keys.length < 2 || t <= keys[0].time || t >= keys[keys.length - 1].time) return null;
+  let i = 0;
+  while (i < keys.length - 2 && t >= keys[i + 1].time) i++;
+  const a = keys[i];
+  const b = keys[i + 1];
+  const span = b.time - a.time;
+  return { a, b, e: EASE[a.easing](span > 0 ? (t - a.time) / span : 1) };
+}
+
+/** Quanto i piedi sono avanti rispetto al bacino, nel verso in cui guarda il manichino (m, alto 1,8 m). */
+function feetAhead(pose: MannequinPose | undefined): number {
+  return (legReach(pose, 'l').d + legReach(pose, 'r').d) / 2;
+}
+
+/** Da seduto a in piedi o viceversa (il tratto che riceve la meccanica naturale). */
+function sitStand(from: MannequinPose | undefined, to: MannequinPose | undefined): 'up' | 'down' | null {
+  const a = postureOf(from);
+  const b = postureOf(to);
+  if (a === 'seated' && b === 'standing') return 'up';
+  if (a === 'standing' && b === 'seated') return 'down';
+  return null;
+}
+
+/**
+ * Alzarsi o sedersi porta il bacino sopra i piedi (o lo riporta sul sedile): uno spostamento fino a
+ * 0,6 m nello stesso tratto fa parte del cambio di posa e non si descrive come spostamento.
+ */
+export function postureStep(o: SceneObject, a: ObjectKey, b: ObjectKey): boolean {
+  if (o.kind !== 'manichino' || a.easing === 'hold') return false;
+  if (!postureChange(postureOf(keyBodyPose(o, a)), postureOf(keyBodyPose(o, b)))) return false;
+  return Math.hypot(b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]) <= 0.6 && Math.abs(b.pos[1] - a.pos[1]) <= 0.2;
+}
+
+const smooth = (x: number) => {
+  const k = Math.min(1, Math.max(0, x));
+  return k * k * (3 - 2 * k);
+};
+
+const THIGH = 0.4;
+const SHIN = 0.44;
+
+/** Gamba in posa: piedi avanti (d) e sotto (h) rispetto all'anca, in metri. */
+function legReach(pose: MannequinPose | undefined, side: 'l' | 'r') {
+  const lf = poseValue(pose, `${side}LegForward`) * DEG;
+  const kn = poseValue(pose, `${side}Knee`) * DEG;
+  return { d: THIGH * Math.sin(lf) + SHIN * Math.sin(lf - kn), h: THIGH * Math.cos(lf) + SHIN * Math.cos(lf - kn) };
+}
+
+/** Il contrario di legReach: gli angoli di anca e ginocchio che portano il piede in (d, h). */
+function legAngles(d: number, h: number): { forward: number; knee: number } {
+  const L = Math.min(THIGH + SHIN - 1e-6, Math.max(Math.abs(THIGH - SHIN) + 1e-6, Math.hypot(d, h)));
+  const inner = Math.acos(Math.min(1, Math.max(-1, (THIGH * THIGH + SHIN * SHIN - L * L) / (2 * THIGH * SHIN))));
+  const alpha = Math.acos(Math.min(1, Math.max(-1, (THIGH * THIGH + L * L - SHIN * SHIN) / (2 * THIGH * L))));
+  return { forward: (Math.atan2(d, h) + alpha) / DEG, knee: (Math.PI - inner) / DEG };
+}
+
+/**
+ * Alzata naturale, con i piedi piantati: il busto si piega in avanti dalle anche e il bacino avanza
+ * fin sopra i piedi (il peso passa sui piedi), poi le gambe si distendono e il busto si raddrizza; la
+ * testa compensa in parte, così lo sguardo resta in avanti. Le gambe seguono il bacino (cinematica
+ * inversa). s = avanzamento da seduto (0) a in piedi (1); la seduta usa la stessa curva al contrario.
+ */
+function naturalSitStand(seated: MannequinPose | undefined, standing: MannequinPose | undefined, s: number): MannequinPose | undefined {
+  const ahead = smooth(s / 0.6);
+  const up = smooth((s - 0.25) / 0.75);
+  const lean = 38 * (s < 0.4 ? smooth(s / 0.4) : 1 - smooth((s - 0.4) / 0.6));
+  const out = lerpPose(seated, standing, s) ?? {};
+  for (const side of ['l', 'r'] as const) {
+    const a = legReach(seated, side);
+    const b = legReach(standing, side);
+    const leg = legAngles(a.d + (b.d - a.d) * ahead, a.h + (b.h - a.h) * up);
+    out[`${side}LegForward`] = leg.forward;
+    out[`${side}Knee`] = leg.knee;
+  }
+  out.torsoBend = (out.torsoBend ?? 0) + lean;
+  out.headNod = (out.headNod ?? 0) - lean * 0.5;
+  return cleanPose(out);
 }
 
 /** Posa mostrata ora: quella spostata a mano non ancora salvata, oppure quella della timeline. */
@@ -64,7 +158,15 @@ export function bodyPoseAt(o: SceneObject, t: number): MannequinPose | undefined
   const b = keys[i + 1];
   const span = b.time - a.time;
   const e = EASE[a.easing](span > 0 ? (t - a.time) / span : 1);
-  return lerpPose(keyBodyPose(o, a), keyBodyPose(o, b), e);
+  const from = keyBodyPose(o, a);
+  const to = keyBodyPose(o, b);
+  const dir = a.easing === 'hold' ? null : sitStand(from, to);
+  // La curva naturale ha già la sua accelerazione: usa il tempo lineare, non l'easing del keyframe
+  // (sommati, l'80% della salita cadeva in un quinto del segmento).
+  const u = span > 0 ? (t - a.time) / span : 1;
+  if (dir === 'up') return naturalSitStand(from, to, u);
+  if (dir === 'down') return naturalSitStand(to, from, 1 - u);
+  return lerpPose(from, to, e);
 }
 
 /**

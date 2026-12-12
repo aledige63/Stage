@@ -147,6 +147,11 @@ export function applyPose(rig: THREE.Object3D, pose: MannequinPose | undefined) 
     J[`${side}Elbow`].rotation.set(-p(`${side}Elbow`), 0, 0);
     J[`${side}Hip`].rotation.set(-p(`${side}LegForward`), 0, s * p(`${side}LegSide`), 'XZY');
     J[`${side}Knee`].rotation.set(p(`${side}Knee`), 0, 0);
+    // caviglia automatica: con lo stinco quasi verticale il piede resta piatto (accovacciato, in
+    // cammino, mentre si alza); con lo stinco molto inclinato (in ginocchio) segue lo stinco
+    const shin = poseValue(pose, `${side}LegForward`) - poseValue(pose, `${side}Knee`);
+    const flat = poseValue(pose, 'bodyLean') || poseValue(pose, 'bodySide') ? 0 : 1 - Math.min(1, Math.max(0, (Math.abs(shin) - 45) / 25));
+    J[`${side}Ankle`]?.rotation.set(shin * flat * DEG, 0, 0);
   }
   // piedi a terra: misura il punto più basso nello spazio del manichino
   rig.position.y = 0;
