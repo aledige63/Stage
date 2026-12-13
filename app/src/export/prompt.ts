@@ -701,7 +701,7 @@ function movementLines(s: AppState, wording: Wording): string[] {
     keys.slice(0, -1).forEach((k, i) => {
       const next = keys[i + 1];
       const sA = subjectInfo(s, k.time) ?? aimed(k.camera);
-      const sB = subjectInfo(s, next.time) ?? aimed(k.camera);
+      const sB = subjectInfo(s, next.time) ?? aimed(next.camera);
       events.push({ t: k.time, order: 0, text: `From ${k.time.toFixed(1)}s to ${next.time.toFixed(1)}s ${describeSegment(k, next, sA, sB, w)}.` });
     });
     const last = keys[keys.length - 1];
@@ -1038,7 +1038,7 @@ export function generateCompilerPrompt(s: AppState): string {
       const subj = subjectObject(s);
       const onSubject = !!subj && aimsAt(s, subj, k.time) && aimsAt(s, subj, next.time);
       const sA = (onSubject && subjectInfo(s, k.time)) || aimed(k.camera);
-      const sB = (onSubject && subjectInfo(s, next.time)) || aimed(k.camera);
+      const sB = (onSubject && subjectInfo(s, next.time)) || aimed(next.camera);
       const w: Wording = { subject: !onSubject ? 'the center of the frame' : figures.includes(subj!) ? short(subj!) : objectName(s, subj!, ORIGINAL), compact: true };
       const keep = figureBusy(k.time, next.time) ? ` Preserve the changing relationship between the camera and the ${movingWord} shown in the reference.` : '';
       events.push({ t: k.time, order: 0, text: `From ${fmt(k.time)}s to ${fmt(next.time)}s, ${describeSegment(k, next, sA, sB, w)}.${keep}` });

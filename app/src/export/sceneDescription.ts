@@ -168,6 +168,9 @@ export function generateSceneDescription(s: AppState): SceneDescription {
     const changes = poseChanges(o);
     let first = true;
     let stillFrom = 0;
+    // fermo fuori campo per tutto l'intervallo (prima di entrare o dopo l'uscita): "stays out of frame"
+    const stillWord = (t0: number, t1: number, last = false) =>
+      outOfFrameDuring(s, o, t0, t1, aspect) ? 'stays out of frame' : first || last ? 'stays still' : 'pauses';
     for (let i = 0; i < k.length - 1; i++) {
       const a = k[i];
       const b = k[i + 1];
@@ -186,14 +189,14 @@ export function generateSceneDescription(s: AppState): SceneDescription {
       if (!moves.length && !turning) {
         // cambio di posa sul posto: non è "fermo" (la frase del cambio la scrive il ciclo delle pose)
         if (posing) {
-          if (a.time - stillFrom > 0.05) add(timed, 'action', `From ${fmt(stillFrom)}s to ${fmt(a.time)}s, ${ref} ${first ? 'stays still' : 'pauses'}.`, stillFrom, 2 + rank);
+          if (a.time - stillFrom > 0.05) add(timed, 'action', `From ${fmt(stillFrom)}s to ${fmt(a.time)}s, ${ref} ${stillWord(stillFrom, a.time)}.`, stillFrom, 2 + rank);
           first = false;
           stillFrom = b.time;
         }
         continue;
       }
       // fermo prima di partire, o pausa fra due tratti
-      if (a.time - stillFrom > 0.05) add(timed, 'action', `From ${fmt(stillFrom)}s to ${fmt(a.time)}s, ${ref} ${first ? 'stays still' : 'pauses'}.`, stillFrom, 2 + rank);
+      if (a.time - stillFrom > 0.05) add(timed, 'action', `From ${fmt(stillFrom)}s to ${fmt(a.time)}s, ${ref} ${stillWord(stillFrom, a.time)}.`, stillFrom, 2 + rank);
       const dist = Math.hypot(d.x, d.y, d.z);
       const speed = dist > 0.2 && b.time > a.time ? `about ${(dist / (b.time - a.time)).toFixed(1)} m/s` : '';
       const note = [view, speed].filter(Boolean).join(', ');
@@ -206,8 +209,7 @@ export function generateSceneDescription(s: AppState): SceneDescription {
       stillFrom = b.time;
     }
     if (!first && stillFrom < end - 0.05) {
-      const gone = outOfFrameDuring(s, o, stillFrom, end, aspect);
-      add(timed, 'action', `From ${fmt(stillFrom)}s to ${fmt(end)}s, ${ref} ${gone ? 'stays out of frame' : 'stays still'}.`, stillFrom, 2 + rank);
+      add(timed, 'action', `From ${fmt(stillFrom)}s to ${fmt(end)}s, ${ref} ${stillWord(stillFrom, end, true)}.`, stillFrom, 2 + rank);
     }
   });
 
@@ -270,7 +272,7 @@ export function generateSceneDescription(s: AppState): SceneDescription {
       }
       const onSubject = !!subjRef && aimsAtSubject(k.time) && aimsAtSubject(next.time);
       const sA = (onSubject && subjectInfo(s, k.time)) || aimed(k.camera);
-      const sB = (onSubject && subjectInfo(s, next.time)) || aimed(k.camera);
+      const sB = (onSubject && subjectInfo(s, next.time)) || aimed(next.camera);
       const w: Wording = { subject: onSubject ? subjRef! : 'the center of the frame', compact: true };
       add(timed, 'camera', `From ${fmt(k.time)}s to ${fmt(next.time)}s, ${describeSegment(k, next, sA, sB, w)}.`, k.time, 0);
     });

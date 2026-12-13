@@ -60,6 +60,11 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 - **After leaving the frame**: a character who stops off screen now "remains out of frame" ("stays out
   of frame" in the scene description) instead of "remains stationary in the scene", which could suggest
   they were still visible. A character who stops inside the frame keeps the old wording.
+- **Before entering the frame**: in the scene description, a character who waits off screen before
+  entering now "stays out of frame" instead of "stays still".
+- **Sideways tracking shots**: when the camera is not aimed at a figure, a truck that moves the camera
+  and its aim point together is described as "trucks left/right" again, not as an orbit with a
+  dolly back. Each key is now measured from its own frame center.
 - Ready-made poses are recognized again after editing (the joints of a pose are always stored in
   the same order).
 

@@ -81,7 +81,7 @@ describe('descrizione autonoma della scena', () => {
     const d = generateSceneDescription(s);
     const text = composeDescription(s, d);
     expect(text).toContain('At the opening, Marco is outside the frame.');
-    expect(text).toContain('From 0.0s to 1.0s, Marco stays still.');
+    expect(text).toContain('From 0.0s to 1.0s, Marco stays out of frame.');
     expect(text).toMatch(/From 1\.0s to 3\.5s, Marco moves toward Anna, about 1\.6 m to the left \(as seen in the opening frame, about 0\.6 m\/s\), with a smooth ease-in and ease-out, turning about 70 degrees to their own left\./);
     expect(text).toContain('From 3.5s to 5.0s, Marco stays still.');
     // la camera mira al centro della scena, non ad Anna: il movimento non le viene attribuito
@@ -172,5 +172,16 @@ describe('descrizione autonoma della scena', () => {
     // chi si ferma in campo resta "fermo"
     setState({ objects: [{ ...going, keys: [k('a0', 0, 0, 0), k('a3', 2, -1, -90)] }] });
     expect(generateCompilerPrompt(store.getState())).toContain('remains stationary in the scene');
+  });
+
+  it('prima di entrare in campo è fuori campo, non "fermo"', () => {
+    const k = (id: string, time: number, x: number) => ({ id, time, pos: [x, 0, 0.6] as [number, number, number], rot: [0, 90, 0] as [number, number, number], scale: [1, 1, 1] as [number, number, number], easing: 'linear' as const, pose: {} });
+    const coming: SceneObject = { ...red, pos: [-4.5, 0, 0.6], rot: [0, 90, 0], pose: {}, keys: [k('a0', 0, -4.5), k('a1', 1.5, -4.5), k('a2', 4, 0)] };
+    setState({ objects: [coming, { ...sofa, pos: [0, 0.22, -0.1] }], camera: { ...cam, pos: [2.3, 1.25, 3.9], target: [0, 0.85, 0] } });
+    const s = store.getState();
+    const d = composeDescription(s, generateSceneDescription(s));
+    expect(d).toContain('From 0.0s to 1.5s, Anna stays out of frame.');
+    expect(d).toContain('begins entering the frame from the left');
+    expect(d).toContain('From 4.0s to 5.0s, Anna stays still.');
   });
 });

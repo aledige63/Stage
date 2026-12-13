@@ -211,6 +211,20 @@ describe('soggetto in movimento', () => {
     expect(p).toMatch(/The camera body stays in place/);
   });
 
+  it('un carrello laterale che non mira nessuno resta un carrello, non un\'orbita', () => {
+    // camera e punto mirato si spostano insieme di 2,6 m: il riferimento è il centro dell'inquadratura di ciascun keyframe
+    setState({ objects: [], subjectId: null, duration: 4 });
+    const cam = (x: number) => ({ pos: [x, 1.45, 2.7] as Vec3, target: [x, 1.3, 0.4] as Vec3, roll: 0, focal: 35 });
+    setState({ keyframes: [
+      { id: 'k0', time: 0, camera: cam(2.6), easing: 'inout', path: 'linear' },
+      { id: 'k1', time: 4, camera: cam(0), easing: 'linear', path: 'linear' },
+    ] });
+    for (const p of [generatePrompt(store.getState()), generateCompilerPrompt(store.getState())]) {
+      expect(p).toMatch(/trucks left by about 2\.6 m/);
+      expect(p).not.toMatch(/orbits|dollies/);
+    }
+  });
+
   it('una rotazione del soggetto non diventa un\'orbita della camera', () => {
     seek(0);
     setObjectKey(MANNEQUIN_ID);
