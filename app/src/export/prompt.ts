@@ -467,6 +467,12 @@ export function framePosition(s: AppState, o: SceneObject, t: number, aspect: nu
 
 const inFrame = (s: AppState, o: SceneObject, t: number, aspect: number) => framePosition(s, o, t, aspect) !== null;
 
+/** Fuori campo per tutto l'intervallo (dopo un'uscita, fermo fuori dall'inquadratura). */
+export function outOfFrameDuring(s: AppState, o: SceneObject, t0: number, t1: number, aspect: number): boolean {
+  for (let t = t0; t <= t1 + 1e-6; t += 0.1) if (inFrame(s, o, Math.min(t, t1), aspect)) return false;
+  return true;
+}
+
 interface Crop {
   /** "full shot", "medium full shot", ... */
   size: string;
@@ -1057,7 +1063,10 @@ export function generateCompilerPrompt(s: AppState): string {
       // fermo nella scena, non sullo schermo: se la camera si muove ancora va detto
       const t0 = lastKey(o);
       const camGoing = camMoves && t0 < camEnd - 0.05 ? ` while the camera continues moving until ${fmt(camEnd)}s` : '';
-      events.push({ t: t0, order: 2 + rank, text: `From ${fmt(t0)}s onward, ${charName(o)} remains stationary in the scene${camGoing}.` });
+      const gone = outOfFrameDuring(s, o, t0, end, aspect);
+      events.push({ t: t0, order: 2 + rank, text: gone
+        ? `From ${fmt(t0)}s onward, ${charName(o)} remains out of frame${camGoing}.`
+        : `From ${fmt(t0)}s onward, ${charName(o)} remains stationary in the scene${camGoing}.` });
     }
   });
   // cambi di posa (pose animate)

@@ -5,7 +5,7 @@ import { framePresence } from './presence';
 import { bodyPoseAt, cameraAt, hasPoseAnimation, lockTarget, objectMoves } from '../engine/subjectMotion';
 import {
   EASING_TEXT, aimed, aimsAt, poseChangeText, poseChanges, postureStep, towardOf, angleAdj, boxInFrame, cameraMovingShare, compilerFigures, describeSegment, dutchText, followEvents,
-  followed, frameChanges, frameCrop, framePosition, givenNameOf, guideLabelOf, isNamedProp, propRef, sideCutOf, sizeText,
+  followed, frameChanges, frameCrop, framePosition, outOfFrameDuring, givenNameOf, guideLabelOf, isNamedProp, propRef, sideCutOf, sizeText,
   subjectInfo, supportOf, type Wording,
 } from './prompt';
 
@@ -205,7 +205,10 @@ export function generateSceneDescription(s: AppState): SceneDescription {
       first = false;
       stillFrom = b.time;
     }
-    if (!first && stillFrom < end - 0.05) add(timed, 'action', `From ${fmt(stillFrom)}s to ${fmt(end)}s, ${ref} stays still.`, stillFrom, 2 + rank);
+    if (!first && stillFrom < end - 0.05) {
+      const gone = outOfFrameDuring(s, o, stillFrom, end, aspect);
+      add(timed, 'action', `From ${fmt(stillFrom)}s to ${fmt(end)}s, ${ref} ${gone ? 'stays out of frame' : 'stays still'}.`, stillFrom, 2 + rank);
+    }
   });
 
   // cambi di posa (pose animate), anche per chi non si sposta

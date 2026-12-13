@@ -57,6 +57,9 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   A shot cut only at the bottom (a medium shot) is no longer taken for a cut at the side.
 
 ### Fixed
+- **After leaving the frame**: a character who stops off screen now "remains out of frame" ("stays out
+  of frame" in the scene description) instead of "remains stationary in the scene", which could suggest
+  they were still visible. A character who stops inside the frame keeps the old wording.
 - Ready-made poses are recognized again after editing (the joints of a pose are always stored in
   the same order).
 

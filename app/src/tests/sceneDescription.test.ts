@@ -158,4 +158,19 @@ describe('descrizione autonoma della scena', () => {
     const s = store.getState();
     expect(descriptionOverLimits(s, generateSceneDescription(s))).toEqual([]);
   });
+  it('dopo l\'uscita di campo resta fuori campo, non "fermo"', () => {
+    const k = (id: string, time: number, x: number, ry: number) => ({ id, time, pos: [x, 0, 0.6] as [number, number, number], rot: [0, ry, 0] as [number, number, number], scale: [1, 1, 1] as [number, number, number], easing: 'linear' as const, pose: {} });
+    const going: SceneObject = { ...red, pos: [0, 0, 0.6], rot: [0, 0, 0], pose: {}, keys: [k('a0', 0, 0, 0), k('a1', 1, 0, 0), k('a2', 1.5, 0, -90), k('a3', 4.2, -3.8, -90)] };
+    setState({ objects: [going, { ...sofa, pos: [0, 0.22, -0.1] }], camera: { ...cam, pos: [2.3, 1.25, 3.9], target: [0, 0.85, 0] } });
+    const s = store.getState();
+    const c = generateCompilerPrompt(s);
+    expect(c).toContain('leaves the frame on the left');
+    expect(c).toContain('From 4.2s onward, the character mapped to the red mannequin named "Anna" remains out of frame.');
+    expect(c).not.toContain('remains stationary in the scene');
+    const d = composeDescription(s, generateSceneDescription(s));
+    expect(d).toContain('From 4.2s to 5.0s, Anna stays out of frame.');
+    // chi si ferma in campo resta "fermo"
+    setState({ objects: [{ ...going, keys: [k('a0', 0, 0, 0), k('a3', 2, -1, -90)] }] });
+    expect(generateCompilerPrompt(store.getState())).toContain('remains stationary in the scene');
+  });
 });
