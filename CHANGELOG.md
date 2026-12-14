@@ -31,6 +31,9 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   ("Marco moves toward Anna, …").
 
 ### Changed
+- **Block and cylinder follow the pose height**: in the guide video the stand-in shapes now take the
+  height of the posed body, so they get lower when the figure sits, crouches or kneels and the change
+  of pose stays visible. Standing, they keep their usual 1.8 m.
 - **Stand-up and sit-down spread over their time**: the natural curve now runs on the segment's own
   linear time instead of the keyframe easing, which it already includes. With both, most of the rise
   fell in a fifth of the segment.

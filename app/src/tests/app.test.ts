@@ -797,6 +797,25 @@ describe('posa del manichino', () => {
     expect(new THREE.Box3().setFromObject(rig, true).max.y).toBeCloseTo(1.78, 2);
   });
 
+  it('blocco e cilindro prendono l\'altezza della posa: 1,8 m in piedi, più bassi da seduti', () => {
+    const { g, rig } = rigOf();
+    const proxyTop = () => {
+      const b = g.children.find(c => c.userData.part === 'blocco')!;
+      g.updateMatrixWorld(true);
+      return new THREE.Box3().setFromObject(b, true).max.y;
+    };
+    applyPose(rig, undefined);
+    expect(proxyTop()).toBeCloseTo(1.8, 3);
+    applyPose(rig, { lArmSide: 170, rArmSide: 170 });
+    expect(proxyTop()).toBeCloseTo(1.8, 3);
+    applyPose(rig, { lLegForward: 90, lKnee: 90, rLegForward: 90, rKnee: 90 });
+    const seated = proxyTop();
+    expect(seated).toBeLessThan(1.5);
+    expect(seated).toBeGreaterThan(1.2);
+    const b = g.children.find(c => c.userData.part === 'blocco')!;
+    expect(new THREE.Box3().setFromObject(b, true).min.y).toBeCloseTo(0, 3);
+  });
+
   it('piegando le gambe si abbassa e i piedi restano a terra', () => {
     const { g, rig } = rigOf();
     applyPose(rig, { lLegForward: 90, lKnee: 90, rLegForward: 90, rKnee: 90 });
