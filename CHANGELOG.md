@@ -41,8 +41,9 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   "the simple 3D blocks" when the pieces have different colors). A character sitting on one of its
   pieces sits "on the sofa". The manifest lists the pieces in `parts` (size, position, rotation as a
   quaternion) and declares the conventions in `stage.object_structure`. Groups with an automatic name
-  stay out of the texts; regrouping keeps the existing group's name and ID. A warning appears when a
-  piece of a named group moves.
+  stay out of the texts; regrouping keeps the existing group's name and ID. When a piece of a named
+  group moves, a warning appears before exporting, and the package says so too: a `group_part_moves`
+  limitation in the scene description and `parts_move_during_shot: true` on the group in the manifest.
 
 ### Fixed
 - **Sizes of rotated objects** in the scene description and in the package manifest: the height is now

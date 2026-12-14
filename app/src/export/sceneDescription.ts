@@ -1,4 +1,4 @@
-import { semanticState } from './semantic';
+import { groupInfo, semanticState } from './semantic';
 import * as THREE from 'three';
 import { isMannequin, subjectObject, type AppState, type SceneObject } from '../store';
 import { describePose, postureOf, type Posture } from '../engine/poseText';
@@ -106,6 +106,11 @@ export function generateSceneDescription(s: AppState): SceneDescription {
   const names = props.map(o => o.label!.trim().toLowerCase());
   for (const o of props.filter((_, i) => names.indexOf(names[i]) !== i)) {
     limitations.push({ code: 'duplicate_object_name', section: 'composition', blocking: false, object_id: o.id, text_en: `Two scene objects share the name "${o.label!.trim()}": the text refers to both in the same way.` });
+  }
+
+  // gruppo con un pezzo che si muove: il gruppo si descrive com'è all'apertura (avviso anche per il Compiler)
+  for (const o of props.filter(x => groupInfo(x)?.parts.some(objectMoves))) {
+    limitations.push({ code: 'group_part_moves', section: 'composition', blocking: false, object_id: o.id, text_en: `A piece of "${o.label!.trim()}" moves during the shot: its size and description refer to the opening only, as if it were still.` });
   }
 
   const comp: Sentence[] = [];

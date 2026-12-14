@@ -1,7 +1,7 @@
 import { groupInfo, quatXYZW, semanticState } from './semantic';
 import { type AppState, type SceneObject } from '../store';
 import { t, type TKey } from '../i18n';
-import { objectAt } from '../engine/subjectMotion';
+import { objectAt, objectMoves } from '../engine/subjectMotion';
 import { cameraMotion, exportFrames, figureState, firstEntry } from './compilerData';
 import { compilerFigures, guideLabelOf, guideNameOf, isNamedProp, uprightSize } from './prompt';
 
@@ -108,6 +108,8 @@ function sceneObjects(s: AppState) {
       guide_shape: guideNameOf(s, o),
       // un gruppo con nome: un solo oggetto (count 1 = un divano), sagoma plurale, i pezzi in `parts`
       ...(g ? { object_type: 'group', guide_shape_number: 'plural', count: 1 } : {}),
+      // un pezzo si muove: misure e trasformazioni valgono solo all'istante 0
+      ...(g?.parts.some(objectMoves) ? { parts_move_during_shot: true } : {}),
       ...(d ? { size_m: sizeOf(d) } : {}),
       ...(g ? {
         parts: g.parts.map(x => {
@@ -134,6 +136,7 @@ const OBJECT_STRUCTURE = {
   size_rule: 'height is the object side closest to the world vertical after rotation; length and width are the other two sides, larger first. For a group: the union of its parts in the frame of its largest part, then the same rule. Not the world axis-aligned bounds.',
   transform: { space: 'stage_world', units: 'm', up_axis: '+Y', handedness: 'right', position: 'center of the part bounds', rotation: 'quaternion x,y,z,w' },
   scene_time_s: 0,
+  moving_parts: 'flagged with parts_move_during_shot: true; size_m and part transforms then describe scene_time_s 0 only (a group_part_moves limitation is also in the scene description)',
   nested_groups: 'not_supported',
   unnamed_groups: 'not_exported',
 };

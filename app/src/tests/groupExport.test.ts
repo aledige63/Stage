@@ -48,6 +48,7 @@ describe('gruppi nell\'esportazione', () => {
     expect(g.parts[1].position_m).toEqual([-0.6, 0.6, -0.45]);
     expect(g.parts[0].rotation_xyzw).toEqual([0, 0, 0, 1]);
     expect(m.extensions['stage.object_structure']).toMatchObject({ version: 1, nested_groups: 'not_supported' });
+    expect('parts_move_during_shot' in g).toBe(false);
   });
 
   it('descrizione autonoma: il divano con l\'ID del gruppo, senza i blocchi', () => {
@@ -75,5 +76,10 @@ describe('gruppi nell\'esportazione', () => {
   it('un pezzo che si muove: avviso', () => {
     scene([sofa], { keys: [{ id: 'k1', time: 0, easing: 'linear', pos: [-0.6, 0.6, -0.45], rot: [0, 0, 0], scale: [1.8, 0.4, 0.1] }, { id: 'k2', time: 2, easing: 'linear', pos: [-0.6, 0.6, 0.45], rot: [0, 0, 0], scale: [1.8, 0.4, 0.1] }] });
     expect(compilerChecks(store.getState()).map(i => i.key)).toContain('check.groupMoves');
+    // l'avviso arriva anche nel pacchetto: limitazione nella descrizione e segno sul gruppo nel manifest
+    const lim = generateSceneDescription(store.getState()).limitations.find(l => l.code === 'group_part_moves');
+    expect(lim).toMatchObject({ object_id: 'grp-sofa', blocking: false });
+    const m = buildManifest(store.getState(), [], meta) as { extensions: Record<string, unknown> };
+    expect((m.extensions['stage.scene_objects'] as Record<string, unknown>[])[0].parts_move_during_shot).toBe(true);
   });
 });
