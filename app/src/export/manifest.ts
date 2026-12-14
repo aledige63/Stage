@@ -1,8 +1,7 @@
-import { objectSize, type AppState, type SceneObject } from '../store';
-import { objectAt } from '../engine/subjectMotion';
+import { type AppState, type SceneObject } from '../store';
 import { t, type TKey } from '../i18n';
 import { cameraMotion, exportFrames, figureState, firstEntry } from './compilerData';
-import { compilerFigures, guideLabelOf, guideNameOf, isNamedProp } from './prompt';
+import { compilerFigures, guideLabelOf, guideNameOf, isNamedProp, uprightSize } from './prompt';
 
 /**
  * manifest.json del pacchetto Stage → Compiler, contratto v1. Funzione pura: tutto viene
@@ -82,7 +81,8 @@ function figureEntry(s: AppState, o: SceneObject) {
 /** Oggetti di scena (ruolo "Oggetto di scena" con un nome): solo tracciabilità, nessuna istruzione. */
 function sceneObjects(s: AppState) {
   return s.objects.filter(o => !o.hidden && isNamedProp(o)).map(o => {
-    const d = objectSize(o, objectAt(o, 0).scale);
+    // misure come appaiono nella scena: un pannello disteso è basso, non alto
+    const d = uprightSize(o);
     return {
       id: o.id,
       name: o.label?.trim() || o.name,
@@ -90,9 +90,9 @@ function sceneObjects(s: AppState) {
       guide_shape: guideNameOf(s, o),
       ...(d ? {
         size_m: {
-          length: Math.max(d[0], d[2]),
-          width: Math.min(d[0], d[2]),
-          height: d[1],
+          length: d[0],
+          width: d[1],
+          height: d[2],
           reference: 'object_bounds_with_scale',
           measured_at_scene_time_s: 0,
         },

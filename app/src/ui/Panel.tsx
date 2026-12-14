@@ -1,20 +1,23 @@
 import { useRef, useState, type ReactNode } from 'react';
 import {
-  addObject, CAMERA_SEL, COLOR_HEX, COLOR_IDS, colorCss, DEFAULT_CAMERA, isMannequin, MANNEQUIN_HEIGHT, objectHeight, objectSize, removeObject, setCamera,
+  addObject, CAMERA_SEL, DEFAULT_LIGHT, COLOR_HEX, COLOR_IDS, colorCss, DEFAULT_CAMERA, isMannequin, MANNEQUIN_HEIGHT, objectHeight, objectSize, removeObject, setCamera,
   setState, setStyle, store, subjectObject, SUBJECT_HEIGHT_MAX, SUBJECT_HEIGHT_MIN, TARGET_SEL, updateObject, useApp,
   type AddableKind, type BlenderScene, type FollowMode, type ObjectPose, type SceneObject, type SubjectMode, type Vec3,
-  type ObjectRole,
+  type ObjectRole, type ObjectGroup, isGroupSel,
 } from '../store';
 import {
   distance, FOCAL_MAX, FOCAL_MIN, frame, MIN_HEIGHT, moveCameraTo, pitchDegrees, ROLL_MAX, setHeight, type Action, type Framing,
 } from '../engine/cameraOps';
 import { press, release } from '../engine/input';
 import { currentPose, currentSubject, effectiveCamera, lockTarget, posedSubjectScale, toBaseCamera } from '../engine/subjectMotion';
-import { moveObject, setLock } from '../timeline';
+import { canExtrude, extrudeObject, moveObject, setLock } from '../timeline';
+import { clickObject, deleteGroup, duplicateSelection, openSceneMenu, enterObject, groupSelection, leaveGroup, renameGroup, selectGroupOf, selectionIds, ungroup, updateMembers } from '../groups';
+import { BOX_FACES } from '../engine/extrude';
 import { NumInput } from './NumInput';
 import { cleanPose, mirrorPose, POSE_GROUPS, POSE_JOINTS, POSE_PRESET_IDS, POSE_PRESETS, poseValue, type MannequinPose, type PoseGroup, type PoseKey, type PosePresetId } from '../engine/pose';
 import { importBlenderFile, removeBlenderScene } from '../engine/blenderImport';
 import { objectLabel, useT, type TKey } from '../i18n';
+import { PhotoPanel } from './PhotoTool';
 
 function Seg<T extends string | number>({ value, options, onChange, disabled }: {
   value: T;
@@ -286,6 +289,9 @@ function Vec3Fields({ label, value, step, onChange, only }: {
 
 function ObjectEditor({ obj }: { obj: SceneObject }) {
   const gizmo = useApp(s => s.gizmo);
+  const fromSide = useApp(s => s.scaleFromSide);
+  const memberOf = useApp(s => (obj.groupId ? s.groups.find(g => g.id === obj.groupId) : undefined));
+  const shadows = useApp(s => s.style.shadows !== false);
   const isSubject = useApp(s => s.subjectId === obj.id);
   // posa del momento: può venire dalla timeline dell'oggetto o essere stata spostata a mano
   const poseJson = useApp(s => {
@@ -311,6 +317,15 @@ function ObjectEditor({ obj }: { obj: SceneObject }) {
           onChange={e => updateObject(obj.id, { label: e.target.value || undefined })} />
       </label>
       <p className="note">{t('obj.nameHint')}</p>
+      {memberOf && (
+        <div className="member-of">
+          <p className="note">{t('group.memberOf', { name: memberOf.name })}</p>
+          <div className="seg small">
+            <button onClick={() => selectGroupOf(obj.id)}>{t('group.selectGroup')}</button>
+            <button onClick={() => leaveGroup(obj.id)}>{t('group.leave')}</button>
+          </div>
+        </div>
+      )}
       {!mann && (
         <>
           <span className="field-label">{t('obj.role')}</span>
@@ -320,6 +335,13 @@ function ObjectEditor({ obj }: { obj: SceneObject }) {
         </>
       )}
       <Seg value={mann && gizmo === 'scale' ? 'translate' : gizmo} options={modes} onChange={g => setState({ gizmo: g })} />
+      {!mann && gizmo === 'scale' && (
+        <label className="check">
+          <input type="checkbox" checked={fromSide} onChange={e => setState({ scaleFromSide: e.target.checked })} />
+          {t('gizmo.fromSide')}
+        </label>
+      )}
+      <p className="note">{t('gizmo.keys')}</p>
       <Vec3Fields label={t('obj.position')} value={pose.pos} step={0.1} onChange={pos => move({ pos })} only={mann ? [0, 2] : undefined} />
       <Vec3Fields label={t('obj.rotation')} value={pose.rot} step={5} onChange={rot => move({ rot: mann ? [0, rot[1], 0] : rot })} only={mann ? [1] : undefined} />
       {mann ? (
@@ -335,6 +357,23 @@ function ObjectEditor({ obj }: { obj: SceneObject }) {
         </>
       )}
       {mann && <PoseEditor id={obj.id} />}
+      {canExtrude(obj) && (
+        <>
+          <h3>{t('extrude.title')}</h3>
+          <div className="seg grid2 small">
+            {BOX_FACES.map(f => (
+              <button key={`${f.axis}${f.sign}`} onClick={e => extrudeObject(obj.id, f, e.shiftKey)}>
+                {t(`extrude.${'xyz'[f.axis]}${f.sign > 0 ? '+' : '-'}` as TKey)}
+              </button>
+            ))}
+          </div>
+          <p className="note">{t('extrude.note')}</p>
+        </>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={!obj.noShadow} disabled={!shadows} onChange={e => updateObject(obj.id, { noShadow: e.target.checked ? undefined : true })} />
+        {t('obj.shadow')}
+      </label>
       <h3>{t('obj.color')}</h3>
       <div className="swatches">
         {COLOR_IDS.map(c => (
@@ -354,6 +393,7 @@ function ObjectEditor({ obj }: { obj: SceneObject }) {
         {t('obj.isSubject')}
       </label>
       <p className="note">{t(obj.keys?.length ? 'obj.animated' : 'obj.animateHint')}</p>
+      {obj.kind !== 'importato' && <button className="wide" onClick={() => duplicateSelection()}>{t('obj.duplicate')}</button>}
       <button className="wide danger" onClick={() => removeObject(obj.id)}>{t('obj.delete')}</button>
     </div>
   );
@@ -470,9 +510,75 @@ function CameraSelEditor({ onTarget }: { onTarget: boolean }) {
 
 const ADDABLE: AddableKind[] = ['manichino', 'cubo', 'sfera', 'cilindro', 'pannello'];
 
+/** Righe dell'elenco: ogni gruppo al posto del suo primo membro, seguito dai membri rientrati. */
+function sceneRows(objects: SceneObject[], groups: ObjectGroup[]): ({ group: ObjectGroup; obj?: undefined } | { obj: SceneObject; group?: undefined })[] {
+  const rows: ({ group: ObjectGroup; obj?: undefined } | { obj: SceneObject; group?: undefined })[] = [];
+  const done = new Set<string>();
+  for (const o of objects) {
+    const g = o.groupId ? groups.find(x => x.id === o.groupId) : undefined;
+    if (!g) { rows.push({ obj: o }); continue; }
+    if (done.has(g.id)) continue;
+    done.add(g.id);
+    rows.push({ group: g });
+    for (const m of objects) if (m.groupId === g.id) rows.push({ obj: m });
+  }
+  return rows;
+}
+
+/** Più oggetti presi con Shift: si muovono insieme e si possono raggruppare. */
+function MultiEditor({ count }: { count: number }) {
+  const gizmo = useApp(s => s.gizmo);
+  const t = useT();
+  return (
+    <div className="editor">
+      <p className="note">{t('group.multi', { n: count })}</p>
+      <Seg value={gizmo === 'rotate' ? 'rotate' : 'translate'} options={[['translate', t('gizmo.translate')], ['rotate', t('gizmo.rotate')]]} onChange={g => setState({ gizmo: g })} />
+      <button className="wide" onClick={() => groupSelection()}>{t('group.make')}</button>
+      <button className="wide" onClick={() => duplicateSelection()}>{t('obj.duplicate')}</button>
+    </div>
+  );
+}
+
+/** Gruppo selezionato: nome, gizmo, colore e ombra di tutti i membri, separa o elimina. */
+function GroupEditor({ group }: { group: ObjectGroup }) {
+  const gizmo = useApp(s => s.gizmo);
+  const members = useApp(s => s.objects).filter(o => o.groupId === group.id);
+  const t = useT();
+  const color = members.every(o => o.color === members[0]?.color) ? members[0]?.color : undefined;
+  return (
+    <div className="editor">
+      <label className="field">
+        <span>{t('group.name')}</span>
+        <input type="text" className="obj-rename" value={group.name} onChange={e => renameGroup(group.id, e.target.value)} />
+      </label>
+      <p className="note">{t('group.about', { n: members.length })}</p>
+      <Seg value={gizmo === 'rotate' ? 'rotate' : 'translate'} options={[['translate', t('gizmo.translate')], ['rotate', t('gizmo.rotate')]]} onChange={g => setState({ gizmo: g })} />
+      <h3>{t('obj.color')}</h3>
+      <div className="swatches">
+        {COLOR_IDS.map(c => (
+          <button key={c} className={c === color ? 'on' : ''} title={t(`color.${c}` as TKey)} aria-label={t(`color.${c}` as TKey)}
+            style={{ background: c === 'grigio' ? colorCss({ tone: 0.55 }) : COLOR_HEX[c] }}
+            onClick={() => updateMembers(group.id, { color: c })} />
+        ))}
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={members.every(o => !o.noShadow)} onChange={e => updateMembers(group.id, { noShadow: e.target.checked ? undefined : true })} />
+        {t('obj.shadow')}
+      </label>
+      <button className="wide" onClick={() => duplicateSelection()}>{t('obj.duplicate')}</button>
+      <button className="wide" onClick={() => ungroup(group.id)}>{t('group.ungroup')}</button>
+      <button className="wide danger" onClick={() => deleteGroup(group.id)}>{t('group.delete')}</button>
+    </div>
+  );
+}
+
 function SceneSection() {
   const objects = useApp(s => s.objects);
+  const groups = useApp(s => s.groups);
   const selectedId = useApp(s => s.selectedId);
+  const sel = useApp(s => selectionIds(s).join(',')).split(',').filter(Boolean);
+  const multi = sel.length > 1 && !isGroupSel(selectedId);
+  const group = isGroupSel(selectedId) ? groups.find(g => g.id === selectedId) : undefined;
   const subjectId = useApp(s => s.subjectId);
   const selected = objects.find(o => o.id === selectedId);
   const t = useT();
@@ -489,20 +595,45 @@ function SceneSection() {
             <span className="obj-name">{id === CAMERA_SEL ? '🎥 ' + t('camsel.camera') : '◇ ' + t('camsel.targetRow')}</span>
           </li>
         ))}
-        {objects.map(o => (
-          <li key={o.id} className={o.id === selectedId ? 'on' : ''} onClick={() => setState({ selectedId: o.id === selectedId ? null : o.id })}>
-            <span className={o.hidden ? 'obj-name off' : 'obj-name'}>
-              <i className="obj-dot" style={{ background: colorCss(o) }} />
-              {objectLabel(o)}{o.id === subjectId ? ' ★' : ''}{o.keys?.length ? ' ◆' : ''}
-            </span>
-            <button className="obj-eye" title={t(o.hidden ? 'obj.show' : 'obj.hide')} aria-label={t(o.hidden ? 'obj.show' : 'obj.hide')}
-              onClick={e => { e.stopPropagation(); updateObject(o.id, { hidden: !o.hidden || undefined }); }}>
-              {o.hidden ? '○' : '●'}
-            </button>
-          </li>
-        ))}
+        {sceneRows(objects, groups).map(row => {
+          if (row.group) {
+            const g = row.group;
+            const members = objects.filter(o => o.groupId === g.id);
+            const hidden = members.every(o => o.hidden);
+            return (
+              <li key={g.id} className={g.id === selectedId ? 'on group-row' : 'group-row'}
+                onContextMenu={e => { e.preventDefault(); setState({ selectedId: g.id, selectedIds: [] }); openSceneMenu(e.clientX, e.clientY, members[0]?.id); }}
+                onClick={e => (e.shiftKey ? clickObject(members[0]?.id ?? null, true) : setState({ selectedId: g.id === selectedId ? null : g.id, selectedIds: [] }))}>
+                <span className={hidden ? 'obj-name off' : 'obj-name'}>▾ {g.name} <small>({members.length})</small></span>
+                <button className="obj-eye" title={t(hidden ? 'obj.show' : 'obj.hide')} aria-label={t(hidden ? 'obj.show' : 'obj.hide')}
+                  onClick={e => { e.stopPropagation(); updateMembers(g.id, { hidden: hidden ? undefined : true }); }}>
+                  {hidden ? '○' : '●'}
+                </button>
+              </li>
+            );
+          }
+          const o = row.obj;
+          const on = o.id === selectedId || (multi && sel.includes(o.id));
+          return (
+            <li key={o.id} className={`${on ? 'on' : ''} ${o.groupId ? 'member' : ''}`}
+              onContextMenu={e => { e.preventDefault(); if (!sel.includes(o.id)) enterObject(o.id); openSceneMenu(e.clientX, e.clientY, o.id); }}
+              onClick={e => (e.shiftKey ? clickObject(o.id, true) : o.id === selectedId ? setState({ selectedId: null, selectedIds: [] }) : enterObject(o.id))}>
+              <span className={o.hidden ? 'obj-name off' : 'obj-name'}>
+                <i className="obj-dot" style={{ background: colorCss(o) }} />
+                {objectLabel(o)}{o.id === subjectId ? ' ★' : ''}{o.keys?.length ? ' ◆' : ''}
+              </span>
+              <button className="obj-eye" title={t(o.hidden ? 'obj.show' : 'obj.hide')} aria-label={t(o.hidden ? 'obj.show' : 'obj.hide')}
+                onClick={e => { e.stopPropagation(); updateObject(o.id, { hidden: !o.hidden || undefined }); }}>
+                {o.hidden ? '○' : '●'}
+              </button>
+            </li>
+          );
+        })}
       </ul>
+      {objects.length > 1 && <p className="note">{t('group.hint')}</p>}
       {selectedId === CAMERA_SEL || selectedId === TARGET_SEL ? <CameraSelEditor onTarget={selectedId === TARGET_SEL} />
+        : group ? <GroupEditor group={group} />
+        : multi ? <MultiEditor count={sel.length} />
         : selected ? <ObjectEditor obj={selected} /> : <p className="note">{t(objects.length ? 'scene.selectHint' : 'scene.empty')}</p>}
     </Section>
   );
@@ -624,6 +755,29 @@ function StyleSection() {
         {t('style.refs')}
       </label>
       {style.subject === 'nessuno' && <p className="note">{t('style.refsForced')}</p>}
+      <label className="check">
+        <input type="checkbox" checked={style.shadows !== false} onChange={e => setStyle({ shadows: e.target.checked ? undefined : false })} />
+        {t('style.shadows')}
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={!!style.light} onChange={e => setStyle({ light: e.target.checked ? DEFAULT_LIGHT : undefined })} />
+        {t('light.custom')}
+      </label>
+      {style.light && (
+        <>
+          <label className="field">
+            <span>{t('light.azimuth')} <output>{style.light.azimuth.toFixed(0)}°</output></span>
+            <input type="range" min={0} max={360} step={1} value={style.light.azimuth}
+              onChange={e => setStyle({ light: { ...style.light!, azimuth: Number(e.target.value) } })} />
+          </label>
+          <label className="field">
+            <span>{t('light.elevation')} <output>{style.light.elevation.toFixed(0)}°</output></span>
+            <input type="range" min={5} max={90} step={1} value={style.light.elevation}
+              onChange={e => setStyle({ light: { ...style.light!, elevation: Number(e.target.value) } })} />
+          </label>
+          <p className="note">{t('light.note')}</p>
+        </>
+      )}
     </Section>
   );
 }
@@ -681,6 +835,16 @@ function FormatSection() {
   );
 }
 
+/** Foto dell'ambiente e allineamento della camera alle linee di fuga. */
+function PhotoSection() {
+  const t = useT();
+  return (
+    <Section id="photo" title={t('photo.title')}>
+      <PhotoPanel />
+    </Section>
+  );
+}
+
 /** Ruoli di una forma, nell'ordine del selettore. */
 const ROLES: ObjectRole[] = ['subject', 'prop', 'helper'];
 
@@ -691,6 +855,7 @@ export function Panel() {
       <h1>Stage</h1>
       <FormatSection />
       <CameraSection />
+      <PhotoSection />
       <HandheldSection />
     </aside>
   );

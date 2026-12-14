@@ -37,6 +37,8 @@ and scale cues without leaking into the result.
   no mannequin at all. Mannequins have their own height; the other objects show their size in meters. Every object can be renamed.
 - **Scenes from Blender**: import a GLB/glTF set as separate objects, in neutral gray or with its
   own colors, embedded in the project. See [Scenes from Blender](#scenes-from-blender).
+- **Environment photo**: a photo of the real place under the camera view; Stage works out focal
+  length, height and tilt of the camera from the floor lines. See [Environment photo](#environment-photo).
 - **Undo / redo** for keyframes, objects, scene and style.
 - **Guide-video styles**: bold/light grid or checkerboard floor, light/medium/dark background,
   mannequin color.
@@ -112,10 +114,29 @@ panel). Hold **Shift** to move faster with the keyboard, or for finer mouse move
 | Zoom | Z / X | Shift + wheel |
 
 **Frame the mannequin** gives you a full shot, medium shot or close-up in one click.
-In the **director view**, click an object to select it and move it with the gizmo.
+In the **director view**, click an object to select it and move it with the gizmo. **M**, **R** and **S**
+switch the gizmo to move, rotate and scale (not while the camera view has the keyboard, where R and S
+move the camera); hold **Shift** while dragging for fine movement. **Scale from one side** keeps the
+opposite side in place, to stretch a block toward a wall or a sofa. Shadows can be turned off for one
+object (**Casts a shadow**) or for all of them (**Object shadows** in the guide-video style).
+**Right-click** (without dragging) on an object opens a menu with all these functions; on empty floor
+it adds an object at that point.
+**Duplicate** with **Ctrl+D**: the copy lands next to the original (a second cushion beside the first);
+a whole group is copied as a new group, a piece copied from inside its group stays in it.
+**Groups**: Shift+click several objects (in the director view or in the list) to move them together,
+**Ctrl+G** to group them (a sofa made of blocks, for example). A click on a member selects the whole
+group, a double-click the piece alone; **Ctrl+Shift+G** ungroups.
+**Extrude a face** of a cube or panel: mouse on the face and **E** (or the buttons in the object panel)
+adds a block against that face, ready to pull from one side, to build L shapes, steps or a corner sofa.
+The piece joins the block's group, so the sofa stays one object; **Shift+E** makes a separate piece (a
+second cushion, for example). On a selected block the face under the mouse lights up.
+**Choose the light direction** (same place) moves the sun: azimuth and height, shown as a yellow sphere
+in the director view.
 
 ### 2. Build the move
 Move the playhead, position the camera and press **Enter** (or **◆ Keyframe**). Repeat for every pose.
+**Shift+click** selects several keyframes, also across the camera and object tracks: drag one to move
+them all by the same time, or press **Delete** to remove them together.
 Click a keyframe ◆ or a segment to choose its curve and path:
 **Arc** circles around the subject (orbits), **Linear** goes straight (dolly, truck, crane).
 Or start from a **Preset**.
@@ -189,6 +210,29 @@ with the **glTF Binary (.glb)** format and **Cameras** enabled under *Include*. 
 
 To ask the Blender MCP for a set: "use simple primitives, 1 unit = 1 m, floor at Z = 0, one named
 object per element, no lights needed; add `Stage_Subject` and `Stage_Camera`".
+
+### Environment photo
+To place the blocks where the real objects are, load a photo of the place (a living room, say) with
+**Load photo…** in the **Environment photo** section, then press **Match the camera to the photo**:
+
+- drag the two **red** lines onto two parallel edges on the floor (the sides of a rug, tile joints,
+  the base of a sofa) and the two **blue** lines onto two edges at right angles to them;
+- put the **yellow cross** on the point of the floor that becomes the origin of the scene;
+- give the scale with the **orange segment** (a known distance on the floor) or with the camera height.
+- optional, **Get the light from a shadow**: white point at the base of an upright object, yellow point at
+  its top, purple point at the tip of its shadow on the floor; Stage's sun turns to match the photo.
+
+For a **frontal photo** (the camera looks straight at a wall, so the crosswise edges stay parallel)
+choose **1 vanishing point**: the two red lines go into depth, the blue line follows one horizontal edge,
+and the focal length comes from the green rectangle placed on a floor shape of known size (a tile, the
+rug), or from a focal length you type.
+
+While you drag a point, a **magnifier** shows the photo enlarged around it; hold **Shift** for fine moves.
+
+The camera follows the lines as you drag them (focal length, height, tilt and roll), and the floor grid
+lines up with the photo. Then place the blocks on the real objects. The photo is only shown in the
+camera view: it is not in the guide video, the guide images or the package, and the photo is assumed
+to be uncropped (optical center in the middle). It is saved in the project.
 
 ## Project structure
 

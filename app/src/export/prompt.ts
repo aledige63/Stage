@@ -330,14 +330,32 @@ function propIndef(name: string) {
   return /^[aeiou]/i.test(n) ? `an ${n}` : `a ${n}`;
 }
 
+/**
+ * Misure di una forma come appare nella scena: [lunghezza, larghezza, altezza]. L'altezza è il lato
+ * dell'oggetto che, con la sua rotazione, è più verticale (un pannello disteso come pavimento è basso,
+ * non alto); lunghezza e larghezza sono gli altri due, il maggiore per primo. null per il manichino.
+ */
+export function uprightSize(o: SceneObject, t = 0): Vec3 | null {
+  const p = objectAt(o, t);
+  const d = objectSize(o, p.scale);
+  if (!d) return null;
+  const DEG = Math.PI / 180;
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(p.rot[0] * DEG, p.rot[1] * DEG, p.rot[2] * DEG));
+  const up = [0, 1, 2].map(i => Math.abs(new THREE.Vector3(i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0).applyQuaternion(q).y));
+  // a parità (es. rotazione di 45°) vince l'asse verticale dell'oggetto, poi l'ordine X, Z
+  const tall = [1, 0, 2].reduce((a, b) => (up[b] > up[a] + 1e-6 ? b : a));
+  const [a, b] = [0, 1, 2].filter(i => i !== tall).map(i => d[i]);
+  return [Math.max(a, b), Math.min(a, b), d[tall]];
+}
+
 /** Misure di una forma che sta per qualcosa ("about 4.4 m long, 1.8 m wide and 1.5 m tall"), o ''. */
 export function sizeText(o: SceneObject): string {
-  const d = objectSize(o, objectAt(o, 0).scale);
-  if (!d) return '';
-  const [long, wide] = d[0] >= d[2] ? [d[0], d[2]] : [d[2], d[0]];
+  const u = uprightSize(o);
+  if (!u) return '';
+  const [long, wide, tall] = u;
   // sotto il metro due decimali: un oggetto piccolo non deve risultare "0.0 m"
   const m = (x: number) => (x < 1 ? x.toFixed(2) : x.toFixed(1));
-  return `about ${m(long)} m long, ${m(wide)} m wide and ${m(d[1])} m tall`;
+  return `about ${m(long)} m long, ${m(wide)} m wide and ${m(tall)} m tall`;
 }
 
 /**

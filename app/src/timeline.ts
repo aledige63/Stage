@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import {
-  setState, store, updateObject,
+  BASE_SIZE, OBJECT_NAMES, setState, store, updateObject,
   type AppState, type CameraState, type Easing, type Keyframe, type ObjectKey, type ObjectPose, type PathMode, type SceneObject, type TargetLock, type Vec3,
 } from './store';
 import { panDelta } from './engine/interpolation';
 import { baseCameraAt, currentPose, effectiveCamera, posedSubjectScale, subjectAt, toBaseAt, toBaseCamera } from './engine/subjectMotion';
 import { pan } from './engine/cameraOps';
+import { extrudeBox, extrudeDepth, type BoxFace } from './engine/extrude';
 
 export const DURATION_MIN = 2;
 export const DURATION_MAX = 15;
@@ -209,6 +210,23 @@ export function moveObject(id: string, patch: Partial<ObjectPose>) {
   if (o.kind === 'manichino' && patch.pos && patch.pos[1] < 0) patch = { ...patch, pos: [patch.pos[0], 0, patch.pos[2]] };
   if (o.keys?.length) setState({ pendingPoses: { ...s.pendingPoses, [id]: { ...currentPose(s, o), ...patch } } });
   else updateObject(id, patch);
+}
+
+/** Sposta più oggetti in un solo passo (gruppo o selezione multipla), con le stesse regole di moveObject. */
+export function moveObjects(patches: Record<string, Partial<ObjectPose>>) {
+  const s = store.getState();
+  let pendingPoses = s.pendingPoses;
+  const objects = s.objects.map(o => {
+    let patch = patches[o.id];
+    if (!patch) return o;
+    if (o.kind === 'manichino' && patch.pos && patch.pos[1] < 0) patch = { ...patch, pos: [patch.pos[0], 0, patch.pos[2]] };
+    if (o.keys?.length) {
+      pendingPoses = { ...pendingPoses, [o.id]: { ...currentPose(s, o), ...patch } };
+      return o;
+    }
+    return { ...o, ...patch };
+  });
+  setState({ objects, pendingPoses });
 }
 
 /** Salva la posa attuale dell'oggetto come keyframe nel punto corrente. */
@@ -471,8 +489,15 @@ export function bindTimelineShortcuts(signal: AbortSignal) {
       case 'End': pause(); seek(s.duration); break;
       case 'PageUp': jumpKey(-1); break;
       case 'PageDown': jumpKey(1); break;
+      // modo del gizmo: M sposta, R ruota, S scala. Non nella vista camera, dove R e S muovono la camera
+      case 'KeyM': case 'KeyR': case 'KeyS':
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.target instanceof Element && e.target.closest('.shot-area')) return;
+        setState({ gizmo: e.code === 'KeyM' ? 'translate' : e.code === 'KeyR' ? 'rotate' : 'scale' });
+        break;
       case 'Delete':
-        if (s.selectedKey) deleteKeyframe(s.selectedKey);
+        if (selectedKeyIds(s).length > 1) deleteKeys(selectedKeyIds(s));
+        else if (s.selectedKey) deleteKeyframe(s.selectedKey);
         else if (s.selectedObjKey) {
           const owner = keyOwner(s, s.selectedObjKey);
           if (owner) deleteObjectKey(owner.id, s.selectedObjKey);
@@ -483,4 +508,140 @@ export function bindTimelineShortcuts(signal: AbortSignal) {
     }
     e.preventDefault();
   }, { signal });
+}
+
+/** Oggetti che si possono estrudere: i blocchi (cubi e pannelli). */
+export const canExtrude = (o: SceneObject | undefined | null): o is SceneObject & { kind: 'cubo' | 'pannello' } =>
+  !!o && (o.kind === 'cubo' || o.kind === 'pannello');
+
+/**
+ * Estrude una faccia di un blocco: aggiunge un nuovo blocco attaccato alla faccia (stessa rotazione,
+ * sezione, colore e ruolo), lo seleziona e mette il gizmo sulla scala da un lato, pronto da tirare.
+ * Di base il pezzo nuovo entra nel gruppo del blocco di partenza (se non c'è, lo crea: la forma cresce
+ * come un oggetto unico); con `detached` resta un oggetto a sé.
+ */
+export function extrudeObject(id: string, face: BoxFace, detached = false) {
+  const s = store.getState();
+  const o = s.objects.find(x => x.id === id);
+  if (!canExtrude(o)) return;
+  const pose = currentPose(s, o) ?? o;
+  const base = BASE_SIZE[o.kind];
+  const depth = extrudeDepth(base[face.axis] * Math.abs(pose.scale[face.axis]));
+  const p = extrudeBox(pose, base, face, depth);
+  const n = s.objects.filter(x => x.kind === o.kind).length + 1;
+  const obj: SceneObject = {
+    id: `${o.kind}-${crypto.randomUUID().slice(0, 8)}`,
+    kind: o.kind,
+    name: `${OBJECT_NAMES[o.kind]} ${n}`,
+    pos: p.pos,
+    rot: p.rot,
+    scale: p.scale,
+    tone: o.tone,
+    color: o.color,
+    role: o.role,
+    noShadow: o.noShadow,
+  };
+  let objects = [...s.objects, obj];
+  let groups = s.groups;
+  if (!detached) {
+    let gid = o.groupId;
+    if (!gid) {
+      // nuovo gruppo: prende il nome del blocco di partenza, se ne ha uno
+      gid = `grp-${crypto.randomUUID().slice(0, 8)}`;
+      groups = [...groups, { id: gid, name: o.label?.trim() || `Gruppo ${groups.length + 1}` }];
+    }
+    objects = objects.map(x => (x.id === o.id || x.id === obj.id ? { ...x, groupId: gid } : x));
+  }
+  setState({ objects, groups, selectedId: obj.id, selectedIds: [], gizmo: 'scale', scaleFromSide: true });
+}
+
+// ---------------------------------------------------------------------------
+// Più keyframe selezionati insieme (Shift+clic), da spostare o eliminare in blocco
+// ---------------------------------------------------------------------------
+
+const keyExists = (s: AppState, id: string) => s.keyframes.some(k => k.id === id) || !!keyOwner(s, id);
+
+/**
+ * Keyframe selezionati: quelli aggiunti con Shift se comprendono la selezione principale, altrimenti
+ * solo quella (una selezione singola fatta altrove annulla da sola la selezione multipla).
+ */
+export function selectedKeyIds(s: AppState): string[] {
+  const primary = s.selectedKey ?? s.selectedObjKey;
+  if (!primary) return [];
+  if (!s.selectedKeys.includes(primary)) return [primary];
+  return s.selectedKeys.filter(id => keyExists(s, id));
+}
+
+/** Selezione principale su un keyframe di camera o di oggetto. */
+function primaryPatch(s: AppState, id: string | null): Partial<AppState> {
+  if (!id) return { selectedKey: null, selectedObjKey: null };
+  if (s.keyframes.some(k => k.id === id)) return { selectedKey: id, selectedObjKey: null };
+  const owner = keyOwner(s, id);
+  return { selectedKey: null, selectedObjKey: id, selectedId: owner?.id ?? s.selectedId };
+}
+
+/** Shift+clic: aggiunge il keyframe alla selezione, o lo toglie se c'era già. */
+export function toggleKeySelection(id: string) {
+  const s = store.getState();
+  const cur = selectedKeyIds(s);
+  if (cur.includes(id)) {
+    const rest = cur.filter(x => x !== id);
+    setState({ selectedKeys: rest, ...primaryPatch(s, rest[rest.length - 1] ?? null) });
+  } else {
+    setState({ selectedKeys: [...cur, id], ...primaryPatch(s, id) });
+  }
+}
+
+/** Porta la selezione principale su un keyframe già nel gruppo, senza sciogliere il gruppo. */
+export function focusKey(id: string) {
+  const s = store.getState();
+  setState({ selectedKeys: selectedKeyIds(s), ...primaryPatch(s, id) });
+}
+
+/** Seleziona un solo keyframe (clic senza Shift). */
+export function selectSingleKey(id: string) {
+  const s = store.getState();
+  setState({ selectedKeys: [], ...primaryPatch(s, id) });
+}
+
+/** Tempi di partenza dei keyframe indicati, per spostarli insieme. */
+export function keyTimes(s: AppState, ids: string[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const k of s.keyframes) if (ids.includes(k.id)) m.set(k.id, k.time);
+  for (const o of s.objects) for (const k of o.keys ?? []) if (ids.includes(k.id)) m.set(k.id, k.time);
+  return m;
+}
+
+/**
+ * Sposta insieme i keyframe di `start` (id → tempo di partenza) dello stesso intervallo, a passi di
+ * fotogramma; il gruppo si ferma ai bordi della timeline senza schiacciarsi.
+ */
+export function shiftKeys(start: Map<string, number>, delta: number) {
+  const s = store.getState();
+  if (!start.size) return;
+  const times = [...start.values()];
+  const d = THREE.MathUtils.clamp(snap(delta, s.fps), -Math.min(...times), s.duration - Math.max(...times));
+  const at = (id: string, t: number) => (start.has(id) ? snap(start.get(id)! + d, s.fps) : t);
+  setState({
+    keyframes: sortKeys(s.keyframes.map(k => (start.has(k.id) ? { ...k, time: at(k.id, k.time) } : k))),
+    objects: s.objects.map(o => (o.keys?.some(k => start.has(k.id))
+      ? { ...o, keys: sortKeys(o.keys.map(k => (start.has(k.id) ? { ...k, time: at(k.id, k.time) } : k))) }
+      : o)),
+  });
+  seek(store.getState().time);
+}
+
+/** Elimina insieme più keyframe (camera e oggetti), in un solo passo di Annulla. */
+export function deleteKeys(ids: string[]) {
+  const s = store.getState();
+  const objects = s.objects.map(o => {
+    if (!o.keys?.some(k => ids.includes(k.id))) return o;
+    const keys = o.keys.filter(k => !ids.includes(k.id));
+    // come per un keyframe solo: senza più keyframe l'oggetto resta dove si trovava
+    return keys.length ? { ...o, keys } : { ...o, ...currentPose(s, o), keys: undefined };
+  });
+  const keyframes = s.keyframes.filter(k => !ids.includes(k.id));
+  setState({ keyframes, objects, selectedKey: null, selectedObjKey: null, selectedKeys: [] });
+  if (keyframes.length) seek(s.time);
+  else setState({ dirty: false });
 }

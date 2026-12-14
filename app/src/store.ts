@@ -1,4 +1,5 @@
 import type { MannequinPose } from './engine/pose';
+import type { LightDirection, PhotoLine, PhotoPoint } from './engine/photoMatch';
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 
@@ -56,6 +57,27 @@ export interface ObjectKey extends ObjectPose {
 
 export type ObjectRole = 'subject' | 'prop' | 'helper';
 
+/** Gruppo di oggetti: si seleziona con un clic su un membro e si sposta tutto insieme. */
+export interface ObjectGroup {
+  id: string;
+  name: string;
+}
+
+/** Dove si è aperto il menu del clic destro: su un oggetto (e su quale faccia, se è un blocco) o nel vuoto. */
+export interface SceneMenuTarget {
+  x: number;
+  y: number;
+  /** oggetto cliccato; assente = clic nel vuoto */
+  objectId?: string;
+  /** faccia del blocco cliccata (per estrudere) */
+  face?: { axis: 0 | 1 | 2; sign: 1 | -1 };
+  /** punto del pavimento sotto il clic (per aggiungere lì un oggetto) */
+  floor?: Vec3;
+}
+
+/** Id di selezione di un gruppo. */
+export const isGroupSel = (id: string | null | undefined): id is string => !!id && id.startsWith('grp-');
+
 export interface SceneObject extends ObjectPose {
   id: string;
   kind: ObjectKind;
@@ -78,6 +100,10 @@ export interface SceneObject extends ObjectPose {
   role?: ObjectRole;
   /** timeline propria; senza keyframe valgono pos, rot e scale */
   keys?: ObjectKey[];
+  /** non proietta ombra (assente = la proietta) */
+  noShadow?: boolean;
+  /** gruppo a cui appartiene (si sposta e si seleziona insieme agli altri membri) */
+  groupId?: string;
   /** oggetti importati: posizione nell'elenco degli oggetti del file */
   source?: number;
   hidden?: boolean;
@@ -95,6 +121,73 @@ export interface BlenderScene {
   yaw: number;
 }
 
+/** Linee tracciate sulla foto per ricavare la camera (punti 0..1 da sinistra e dall'alto). */
+export interface PhotoAlign {
+  /**
+   * Due punti di fuga (foto d'angolo) o uno solo (foto frontale). Con due: due linee parallele lungo una
+   * direzione del pavimento, poi due lungo la direzione perpendicolare. Con uno: due linee in
+   * profondità, poi una linea orizzontale perpendicolare (la quarta non si usa).
+   */
+  mode: '2vp' | '1vp';
+  lines: [PhotoLine, PhotoLine, PhotoLine, PhotoLine];
+  /** un punto di fuga: focale da un rettangolo sul pavimento o data a mano */
+  focalKind: 'rect' | 'manual';
+  /** angoli del rettangolo in ordine (il primo lato va dal primo al secondo angolo) */
+  rect: [PhotoPoint, PhotoPoint, PhotoPoint, PhotoPoint];
+  /** lati del rettangolo in metri: primo (angoli 1-2) e secondo (angoli 2-3) */
+  rectSides: [number, number];
+  focalMm: number;
+  /** punto del pavimento che diventa l'origine della scena */
+  origin: PhotoPoint;
+  /** scala: segmento sul pavimento di lunghezza nota, oppure altezza della camera */
+  scaleKind: 'distance' | 'height';
+  ref: PhotoLine;
+  refMeters: number;
+  height: number;
+  /** luce dall'ombra: base di un oggetto verticale, sua cima, punta della sua ombra */
+  shadow?: [PhotoPoint, PhotoPoint, PhotoPoint];
+}
+
+/**
+ * Foto dell'ambiente sotto la scena: si vede solo nella vista camera di Stage, mai nel video guida
+ * né nelle immagini guida.
+ */
+export interface EnvPhoto {
+  id: string;
+  fileName: string;
+  /** immagine (data URL); vuota finché non è riletta dal salvataggio automatico */
+  data: string;
+  width: number;
+  height: number;
+  show: boolean;
+  /** 0..1 */
+  opacity: number;
+  align: PhotoAlign;
+}
+
+export const LINES_2VP: PhotoAlign['lines'] = [
+  [[0.08, 0.72], [0.42, 0.6]], [[0.12, 0.95], [0.46, 0.76]],
+  [[0.92, 0.72], [0.58, 0.6]], [[0.88, 0.95], [0.54, 0.76]],
+];
+export const LINES_1VP: PhotoAlign['lines'] = [
+  [[0.22, 0.95], [0.4, 0.62]], [[0.78, 0.95], [0.6, 0.62]],
+  [[0.3, 0.9], [0.7, 0.9]], [[0.3, 0.9], [0.7, 0.9]],
+];
+
+export const DEFAULT_PHOTO_ALIGN: PhotoAlign = {
+  mode: '2vp',
+  focalKind: 'rect',
+  rect: [[0.44, 0.84], [0.56, 0.84], [0.545, 0.77], [0.455, 0.77]],
+  rectSides: [1, 1],
+  focalMm: 35,
+  lines: LINES_2VP,
+  origin: [0.5, 0.82],
+  scaleKind: 'distance',
+  ref: [[0.4, 0.88], [0.6, 0.88]],
+  refMeters: 1,
+  height: 1.5,
+};
+
 /** Cosa rappresenta il soggetto nel video guida (anteprima ed export). */
 export type SubjectMode = 'manichino' | 'cilindro' | 'blocco' | 'nessuno';
 
@@ -105,7 +198,14 @@ export interface StyleState {
   refs: boolean;
   /** aspetto della scena importata nel video guida */
   sceneLook: 'grigio' | 'colori';
+  /** ombre degli oggetti (assente = sì) */
+  shadows?: boolean;
+  /** direzione della luce scelta dall'utente (assente = quella di sempre) */
+  light?: LightDirection;
 }
+
+/** Luce di sempre: sole a (4, 8, 5), alto e alle spalle a destra della camera di partenza. */
+export const DEFAULT_LIGHT: LightDirection = { azimuth: 38.66, elevation: 51.33 };
 
 export interface HandheldState {
   enabled: boolean;
@@ -198,6 +298,8 @@ export interface AppState {
   selectedKey: string | null;
   /** keyframe di oggetto selezionato (gli id sono unici in tutta la scena) */
   selectedObjKey: string | null;
+  /** keyframe selezionati insieme con Shift (camera e oggetti); vale solo se contiene la selezione principale */
+  selectedKeys: string[];
   /** oggetti con keyframe spostati a mano e non ancora salvati */
   pendingPoses: Record<string, ObjectPose>;
   /** oggetto che fa da soggetto principale (inquadrature, preset, aggancio, prompt); null = nessuno */
@@ -219,7 +321,21 @@ export interface AppState {
   /** avviso breve sopra la vista camera (chiave di traduzione), con l'istante in cui è apparso */
   notice: { key: string; at: number } | null;
   objects: SceneObject[];
+  /** gruppi di oggetti (i membri lo dicono con groupId) */
+  groups: ObjectGroup[];
+  /** oggetti selezionati insieme con Shift; vale solo se comprende selectedId */
+  selectedIds: string[];
+  /** menu del clic destro sulla scena (vista regia o elenco), aperto in questo punto dello schermo */
+  sceneMenu: SceneMenuTarget | null;
   blenderScene: BlenderScene | null;
+  /** foto dell'ambiente (solo vista camera) */
+  photo: EnvPhoto | null;
+  /** strumento di allineamento alla foto aperto (non salvato) */
+  photoEditing: boolean;
+  /** scala dal gizmo con il lato opposto fermo (preferenza dell'interfaccia, non salvata) */
+  scaleFromSide: boolean;
+  /** strumento "luce dall'ombra" sulla foto aperto (non salvato) */
+  photoLightTool: boolean;
   selectedId: string | null;
   gizmo: GizmoMode;
   style: StyleState;
@@ -247,7 +363,7 @@ export function objectHeight(o: SceneObject) {
 
 /** Ingombro degli oggetti importati a scala 1 (asse x, y, z), per id; lo riempie la lettura del file. */
 export const importedBaseSize = new Map<string, Vec3>();
-const BASE_SIZE: Record<PrimitiveKind, Vec3> = { cubo: [1, 1, 1], sfera: [1, 1, 1], cilindro: [1, 1, 1], pannello: [2, 2, 0.05] };
+export const BASE_SIZE: Record<PrimitiveKind, Vec3> = { cubo: [1, 1, 1], sfera: [1, 1, 1], cilindro: [1, 1, 1], pannello: [2, 2, 0.05] };
 
 /** Dimensioni in metri lungo gli assi dell'oggetto (x, y, z); null per i manichini o se non note. */
 export function objectSize(o: SceneObject, scale: Vec3 = o.scale): Vec3 | null {
@@ -292,6 +408,7 @@ export const store = createStore<AppState>()(() => ({
   playing: false,
   loop: true,
   selectedKey: null,
+  selectedKeys: [],
   selectedObjKey: null,
   pendingPoses: {},
   subjectId: 'manichino',
@@ -306,7 +423,14 @@ export const store = createStore<AppState>()(() => ({
   speed: 1,
   notice: null,
   objects: [DEFAULT_MANNEQUIN],
+  groups: [],
+  selectedIds: [],
+  sceneMenu: null,
   blenderScene: null,
+  photo: null,
+  photoEditing: false,
+  scaleFromSide: false,
+  photoLightTool: false,
   selectedId: null,
   gizmo: 'translate',
   style: DEFAULT_STYLE,
@@ -333,7 +457,7 @@ export function updateObject(id: string, patch: Partial<SceneObject>) {
 
 export type AddableKind = PrimitiveKind | 'manichino';
 
-const OBJECT_NAMES: Record<AddableKind, string> = {
+export const OBJECT_NAMES: Record<AddableKind, string> = {
   manichino: 'Manichino',
   cubo: 'Cubo',
   sfera: 'Sfera',
@@ -367,12 +491,16 @@ export function addObject(kind: AddableKind) {
 
 export function removeObject(id: string) {
   setState(s => {
-    const objects = s.objects.filter(o => o.id !== id);
+    // un gruppo rimasto con un solo membro si scioglie
+    const { objects, groups } = dissolveSmallGroups(s.objects.filter(o => o.id !== id), s.groups);
     const { [id]: _removed, ...pendingPoses } = s.pendingPoses;
+    const gone = s.selectedId === id || (isGroupSel(s.selectedId) && !groups.some(g => g.id === s.selectedId));
     return {
       objects,
+      groups,
       pendingPoses,
-      selectedId: s.selectedId === id ? null : s.selectedId,
+      selectedId: gone ? null : s.selectedId,
+      selectedIds: s.selectedIds.filter(x => x !== id),
       subjectId: s.subjectId === id ? objects.find(o => o.kind === 'manichino')?.id ?? null : s.subjectId,
       lock: s.lock.targetId === id ? { ...s.lock, targetId: null } : s.lock,
     };
@@ -385,4 +513,17 @@ export function flashNotice(key: string) {
   const now = performance.now();
   if (n && n.key === key && now - n.at < 1000) return;
   setState({ notice: { key, at: now } });
+}
+
+/** Gruppi con meno di due membri si sciolgono: i membri restano liberi. */
+export function dissolveSmallGroups(objects: SceneObject[], groups: ObjectGroup[]): { objects: SceneObject[]; groups: ObjectGroup[] } {
+  const count = new Map<string, number>();
+  for (const o of objects) if (o.groupId) count.set(o.groupId, (count.get(o.groupId) ?? 0) + 1);
+  const keep = groups.filter(g => (count.get(g.id) ?? 0) >= 2);
+  if (keep.length === groups.length && objects.every(o => !o.groupId || keep.some(g => g.id === o.groupId))) return { objects, groups };
+  const ids = new Set(keep.map(g => g.id));
+  return {
+    groups: keep,
+    objects: objects.map(o => (o.groupId && !ids.has(o.groupId) ? { ...o, groupId: undefined } : o)),
+  };
 }

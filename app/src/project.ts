@@ -1,5 +1,5 @@
 import { cleanPose } from './engine/pose';
-import { DEFAULT_CAMERA, INITIAL_STATE, DEFAULT_LOCK, DEFAULT_STYLE, MANNEQUIN_ID, setState, store, type AppState, type ColorId, type ObjectKey, type SceneObject, type Vec3 } from './store';
+import { dissolveSmallGroups, isGroupSel, type ObjectGroup, DEFAULT_CAMERA, DEFAULT_PHOTO_ALIGN, INITIAL_STATE, type PhotoAlign, DEFAULT_LOCK, DEFAULT_STYLE, MANNEQUIN_ID, setState, store, type AppState, type ColorId, type ObjectKey, type SceneObject, type Vec3 } from './store';
 import { pickSaveTarget, sanitizeFileName } from './export/files';
 import { t } from './i18n';
 import { clearHistory } from './history';
@@ -14,10 +14,11 @@ const AUTOSAVE_KEY = 'stage:autosave';
 // il file della scena può superare il limite di localStorage: nel salvataggio automatico sta in IndexedDB
 const SCENE_DB = 'stage';
 const SCENE_STORE = 'scene';
+const PHOTO_PREFIX = 'photo:';
 
 export const SAVED_KEYS = [
   'projectName', 'projectId', 'exportRes', 'exportAudio', 'duration', 'fps', 'keyframes', 'lock', 'subjectId', 'loop',
-  'aspect', 'thirds', 'center', 'safe', 'handheld', 'camera', 'speed', 'objects', 'blenderScene', 'style',
+  'aspect', 'thirds', 'center', 'safe', 'handheld', 'camera', 'speed', 'objects', 'groups', 'blenderScene', 'photo', 'style',
 ] as const;
 
 type SavedState = Pick<AppState, (typeof SAVED_KEYS)[number]>;
@@ -41,6 +42,32 @@ export function projectFileOf(s: AppState): ProjectFile {
 
 function isVec3(x: unknown): boolean {
   return Array.isArray(x) && x.length === 3 && x.every(n => typeof n === 'number' && Number.isFinite(n));
+}
+
+const isPoint = (p: unknown) => Array.isArray(p) && p.length === 2 && p.every(n => typeof n === 'number' && Number.isFinite(n));
+const isLine = (l: unknown) => Array.isArray(l) && l.length === 2 && l.every(isPoint);
+
+function isPhotoAlign(a: unknown): boolean {
+  const x = a as Partial<PhotoAlign> | undefined;
+  return !!x && Array.isArray(x.lines) && x.lines.length === 4 && x.lines.every(isLine) && isPoint(x.origin) && isLine(x.ref)
+    && typeof x.refMeters === 'number' && typeof x.height === 'number';
+}
+
+const validLight = (l: unknown) => l === undefined
+  || (typeof l === 'object' && l !== null && Number.isFinite((l as { azimuth: number }).azimuth) && Number.isFinite((l as { elevation: number }).elevation));
+
+/** Allineamento letto da un file: i campi mancanti (versioni precedenti) prendono i valori di partenza. */
+function cleanAlign(a: PhotoAlign): PhotoAlign {
+  const x = { ...DEFAULT_PHOTO_ALIGN, ...a };
+  return {
+    ...x,
+    mode: x.mode === '1vp' ? '1vp' : '2vp',
+    focalKind: x.focalKind === 'manual' ? 'manual' : 'rect',
+    scaleKind: x.scaleKind === 'height' ? 'height' : 'distance',
+    rect: Array.isArray(x.rect) && x.rect.length === 4 && x.rect.every(isPoint) ? x.rect : DEFAULT_PHOTO_ALIGN.rect,
+    rectSides: Array.isArray(x.rectSides) && x.rectSides.length === 2 && x.rectSides.every(n => typeof n === 'number' && n > 0) ? x.rectSides : DEFAULT_PHOTO_ALIGN.rectSides,
+    focalMm: typeof x.focalMm === 'number' && x.focalMm > 0 ? x.focalMm : DEFAULT_PHOTO_ALIGN.focalMm,
+  };
 }
 
 /** Controlli minimi: un file sbagliato non deve rompere la scena. */
@@ -68,6 +95,8 @@ export function validate(raw: unknown): SavedState {
   if (d.lock !== undefined && !isVec3(d.lock?.offset)) throw new Error(t('err.badKeyframe'));
   const b = d.blenderScene;
   if (b && (typeof b.id !== 'string' || typeof b.glb !== 'string' || !isVec3(b.offset))) throw new Error(t('err.badScene'));
+  const ph = d.photo;
+  if (ph && (typeof ph.id !== 'string' || typeof ph.data !== 'string' || !isPhotoAlign(ph.align))) throw new Error(t('err.badPhoto'));
   for (const o of d.objects) if (!isVec3(o.pos) || !isVec3(o.rot) || !isVec3(o.scale)) throw new Error(t('err.badObject', { name: o.name }));
   for (const k of d.keyframes) {
     if (typeof k.time !== 'number' || !isVec3(k.camera?.pos) || !isVec3(k.camera?.target)) throw new Error(t('err.badKeyframe'));
@@ -108,9 +137,16 @@ export function migrateObjects(d: SavedState & Legacy): SceneObject[] {
   });
 }
 
+/** Gruppi letti da un file: solo voci valide, e solo quelli con almeno due membri. */
+function cleanGroups(objects: SceneObject[], raw: unknown): { objects: SceneObject[]; groups: ObjectGroup[] } {
+  const groups = (Array.isArray(raw) ? raw : [])
+    .filter((g): g is ObjectGroup => !!g && typeof g.id === 'string' && isGroupSel(g.id) && typeof g.name === 'string');
+  return dissolveSmallGroups(objects.map(o => (typeof o.groupId === 'string' ? o : { ...o, groupId: undefined })), groups);
+}
+
 function applyData(raw: SavedState) {
   const d = raw as SavedState & Legacy;
-  const objects = migrateObjects(d);
+  const { objects, groups } = cleanGroups(migrateObjects(d), d.groups);
   const { subjectHeight: _h, subjectKeys: _k, fileVersion: _v, ...rest } = d;
   const { mann: _m, ...style } = { ...DEFAULT_STYLE, ...d.style } as typeof DEFAULT_STYLE & { mann?: string };
   setState({
@@ -118,17 +154,22 @@ function applyData(raw: SavedState) {
     // progetti salvati prima dell'ID: lo ricevono adesso e lo tengono dal prossimo salvataggio
     projectId: typeof d.projectId === 'string' && d.projectId.trim() ? d.projectId : crypto.randomUUID(),
     blenderScene: d.blenderScene ?? null,
+    photo: d.photo ? { ...d.photo, align: cleanAlign(d.photo.align) } : null,
+    photoEditing: false,
+    photoLightTool: false,
     lock: { ...DEFAULT_LOCK, ...d.lock, follow: d.lock?.follow === 'parallel' || d.lock?.follow === 'behind' ? d.lock.follow : undefined },
     subjectId: d.subjectId !== undefined ? d.subjectId : objects.some(o => o.id === MANNEQUIN_ID) ? MANNEQUIN_ID : null,
     selectedObjKey: null,
     pendingPoses: {},
-    objects: d.blenderScene ? objects : objects.filter(o => o.kind !== 'importato'),
+    ...dissolveSmallGroups(d.blenderScene ? objects : objects.filter(o => o.kind !== 'importato'), groups),
+    selectedIds: [],
     exportAudio: d.exportAudio ?? true,
     center: d.center ?? false,
     safe: d.safe ?? false,
     handheld: d.handheld ?? store.getState().handheld,
     // progetti salvati prima dell'opzione "soggetto": manichino
-    style,
+    // una luce non valida torna quella di sempre
+    style: validLight(style.light) ? style : { ...style, light: undefined },
     camera: d.camera ?? d.keyframes[0]?.camera ?? DEFAULT_CAMERA,
     time: 0,
     playing: false,
@@ -162,7 +203,10 @@ export function newProject() {
     projectId: crypto.randomUUID(),
     selectedObjKey: null,
     pendingPoses: {},
+    photoEditing: false,
+    photoLightTool: false,
     gizmo: 'translate',
+    selectedIds: [],
     time: 0,
     playing: false,
     selectedId: null,
@@ -209,6 +253,21 @@ async function restoreSceneFile(id: string) {
   clearHistory();
 }
 
+/** Riporta la foto dell'ambiente nel progetto ripristinato; se manca, la foto viene tolta. */
+async function restorePhotoFile(id: string) {
+  let data: string | undefined;
+  try {
+    data = await withSceneStore<string | undefined>('readonly', s => s.get(PHOTO_PREFIX + id));
+  } catch {
+    // archivio non disponibile: come se il file mancasse
+  }
+  setState(s => {
+    if (s.photo?.id !== id) return s;
+    return data ? { photo: { ...s.photo, data } } : { photo: null };
+  });
+  clearHistory();
+}
+
 export function restoreAutosave() {
   try {
     const raw = localStorage.getItem(AUTOSAVE_KEY);
@@ -216,6 +275,7 @@ export function restoreAutosave() {
     const data = validate(JSON.parse(raw));
     applyData(data);
     if (data.blenderScene) void restoreSceneFile(data.blenderScene.id);
+    if (data.photo) void restorePhotoFile(data.photo.id);
   } catch {
     // salvataggio assente o illeggibile: si parte da un progetto vuoto
   }
@@ -224,7 +284,7 @@ export function restoreAutosave() {
 export function startAutosave() {
   let timer = 0;
   let last = '';
-  let lastScene: string | null = null;
+  let lastFiles = '';
   return store.subscribe(s => {
     // durante la riproduzione cambia solo la testina: niente da salvare
     if (s.playing) return;
@@ -233,16 +293,25 @@ export function startAutosave() {
       try {
         const file = snapshot();
         const scene = file.data.blenderScene;
-        if (scene?.glb && scene.id !== lastScene) {
-          lastScene = scene.id;
-          void withSceneStore('readwrite', st => {
-            st.clear();
-            return st.put(scene.glb, scene.id);
-          }).catch(() => {
-            // archiviazione non disponibile: la scena resta nei file di progetto salvati
+        const photo = file.data.photo;
+        // file grandi (scena e foto) in IndexedDB, ciascuno una volta sola; gli altri si tolgono
+        const blobs: [string, string][] = [];
+        if (scene?.glb) blobs.push([scene.id, scene.glb]);
+        if (photo?.data) blobs.push([PHOTO_PREFIX + photo.id, photo.data]);
+        const ids = blobs.map(b => b[0]).join('|');
+        // finché un file non è ancora riletto dall'archivio non si riscrive niente (si perderebbe)
+        const waiting = (scene && !scene.glb) || (photo && !photo.data);
+        if (!waiting && blobs.length && ids !== lastFiles) {
+          lastFiles = ids;
+          void (async () => {
+            await withSceneStore('readwrite', st => st.clear());
+            for (const [id, value] of blobs) await withSceneStore('readwrite', st => st.put(value, id));
+          })().catch(() => {
+            // archiviazione non disponibile: scena e foto restano nei file di progetto salvati
           });
         }
         if (scene) file.data = { ...file.data, blenderScene: { ...scene, glb: '' } };
+        if (photo) file.data = { ...file.data, photo: { ...photo, data: '' } };
         const json = JSON.stringify(file);
         if (json.length && json.slice(json.indexOf('"data"')) !== last) {
           last = json.slice(json.indexOf('"data"'));

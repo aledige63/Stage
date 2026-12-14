@@ -205,7 +205,7 @@ kbd {
 .workspace { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .workspace .views { min-height: 0; }
 
-.timeline { flex: none; border-top: 1px solid var(--line); background: var(--panel); padding: 8px 14px 10px; }
+.timeline { flex: none; border-top: 1px solid var(--line); background: var(--panel); padding: 8px 14px 10px; container-type: inline-size; }
 .tl-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .tl-bar .seg { margin: 0; }
 .tl-bar button.play { width: 44px; font-weight: 700; }
@@ -303,7 +303,12 @@ select, label.inline input.numinput {
 .key-menu .km-check { display: inline-block; width: 12px; flex: none; }
 .key-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 
-.tl-editor { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 32px; margin-top: 6px; }
+/* altezza fissa (due righe di comandi): selezionare un keyframe non deve spostare le tracce */
+.tl-editor { display: flex; align-items: center; align-content: flex-start; gap: 8px; flex-wrap: wrap; height: 86px; overflow-y: auto; overflow-x: hidden; margin-top: 6px; }
+/* timeline stretta: i comandi vanno su più righe, il pannello resta fisso ma più alto */
+@container (max-width: 480px) { .tl-editor { height: 126px; } }
+@container (max-width: 420px) { .tl-editor { height: 152px; } }
+@container (max-width: 300px) { .tl-editor { height: 178px; } }
 .tl-editor .seg { margin: 0; }
 .tl-editor .seg button { padding: 4px 8px; font-size: 12px; }
 
@@ -432,3 +437,21 @@ fieldset.plain:disabled { opacity: .45; }
   border: 1px solid var(--accent); font-size: 12px; line-height: 1.4; text-align: center;
   box-shadow: 0 4px 16px rgba(0,0,0,.35); pointer-events: none;
 }
+
+/* foto dell'ambiente e allineamento alle linee di fuga (solo anteprima) */
+.env-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.photo-tool { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+.photo-tool .ph-handle { stroke-width: 2px; fill: rgba(0,0,0,.25); cursor: grab; pointer-events: all; }
+.photo-tool .ph-handle:active { cursor: grabbing; }
+.photo-tool .ph-label { paint-order: stroke; stroke: rgba(0,0,0,.7); stroke-width: 3px; font-weight: 600; pointer-events: none; }
+.note.warn { color: #ffb347; }
+.num.wide-num { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.num.wide-num input { width: 90px; }
+.ph-loupe { position: absolute; border-radius: 50%; overflow: hidden; border: 2px solid #fff; box-shadow: 0 4px 18px rgba(0,0,0,.6); background-color: #111; background-repeat: no-repeat; pointer-events: none; z-index: 3; }
+.ph-loupe svg { width: 100%; height: 100%; display: block; }
+
+/* gruppi nell'elenco della scena */
+.objects li.group-row .obj-name { font-weight: 600; }
+.objects li.group-row small { opacity: 0.6; font-weight: 400; }
+.objects li.member { padding-left: 22px; }
+.member-of { margin-bottom: 8px; }

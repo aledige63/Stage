@@ -38,6 +38,8 @@ risultato.
   non avere manichini. Ogni manichino ha la sua altezza, gli altri oggetti mostrano le loro dimensioni in metri. Ogni oggetto si può rinominare.
 - **Scene da Blender**: importa un set GLB/glTF come oggetti separati, in grigio neutro o con i suoi
   colori, incorporato nel progetto. Vedi [Scene da Blender](#scene-da-blender).
+- **Foto dell'ambiente**: una foto del luogo vero sotto la vista camera; Stage ricava focale, altezza e
+  inclinazione della camera dalle linee del pavimento. Vedi [Foto dell'ambiente](#foto-dellambiente).
 - **Annulla / ripeti** per keyframe, oggetti, scena e stile.
 - **Stili del video guida**: griglia marcata o leggera, scacchiera; sfondo chiaro, medio o scuro;
   colore del manichino.
@@ -115,10 +117,30 @@ pannello a sinistra). Con **Shift** ti muovi più veloce da tastiera, o in modo 
 | Zoom | Z / X | Shift + rotella |
 
 **Inquadra il manichino** dà figura intera, mezza figura o primo piano con un clic.
-Nella **vista regia** clicca su un oggetto per selezionarlo e spostalo con il gizmo.
+Nella **vista regia** clicca su un oggetto per selezionarlo e spostalo con il gizmo. **M**, **R** e **S**
+mettono il gizmo su sposta, ruota e scala (non quando la tastiera è sulla vista camera, dove R e S muovono
+la camera); tieni premuto **Shift** mentre trascini per i movimenti fini. **Scala da un lato** tiene fermo
+il lato opposto, per allungare un blocco fino a una parete o a un divano. Le ombre si tolgono a un oggetto
+(**Proietta ombra**) o a tutti (**Ombre degli oggetti** nello stile del video guida).
+**Clic destro** (senza trascinare) su un oggetto apre un menu con tutte queste funzioni; sul pavimento
+vuoto aggiunge un oggetto in quel punto.
+**Duplica** con **Ctrl+D**: la copia nasce accanto all'originale (un secondo cuscino di fianco al primo);
+un gruppo intero si copia come gruppo nuovo, un pezzo copiato da dentro il suo gruppo ci resta.
+**Gruppi**: Shift+clic su più oggetti (in vista regia o nell'elenco) per muoverli insieme, **Ctrl+G** per
+raggrupparli (per esempio un divano fatto di blocchi). Un clic su un membro seleziona tutto il gruppo, un
+doppio clic il pezzo da solo; **Ctrl+Shift+G** separa.
+**Estrudi una faccia** di un cubo o di un pannello: mouse sulla faccia e **E** (o i pulsanti nel pannello
+dell'oggetto) aggiunge un blocco attaccato a quella faccia, pronto da tirare da un lato, per fare forme a L,
+gradini o un divano ad angolo. Il pezzo entra nel gruppo del blocco, così il divano resta un oggetto unico;
+**Shift+E** crea invece un pezzo a sé (per esempio un secondo cuscino). Sul blocco selezionato la faccia
+sotto il mouse si illumina.
+**Direzione della luce a scelta** (stesso punto) sposta il sole: azimut e altezza, visibile come sfera gialla
+in vista regia.
 
 ### 2. Costruisci il movimento
 Sposta la testina, posiziona la camera e premi **Invio** (o **◆ Keyframe**). Ripeti per ogni posa.
+**Shift+clic** seleziona più keyframe, anche tra la traccia della camera e quelle degli oggetti: trascinane
+uno per spostarli tutti dello stesso tempo, o premi **Canc** per eliminarli insieme.
 Clicca un keyframe ◆ o un tratto per sceglierne curva e percorso:
 **Arco** gira attorno al soggetto (orbite), **Lineare** va in linea retta (dolly, truck, crane).
 Oppure parti da un **Preset**.
@@ -193,6 +215,30 @@ nella sezione **Scena da Blender**.
 
 Da chiedere al Blender MCP per un set: "usa primitive semplici, 1 unità = 1 m, pavimento a Z = 0, un
 oggetto con un nome per ogni elemento, luci non necessarie; aggiungi `Stage_Subject` e `Stage_Camera`".
+
+### Foto dell'ambiente
+Per mettere i blocchi dove sono gli oggetti veri, carica una foto del luogo (per esempio il soggiorno)
+con **Carica foto…** nella sezione **Foto dell'ambiente**, poi premi **Allinea la camera alla foto**:
+
+- trascina le due linee **rosse** su due bordi paralleli del pavimento (i lati di un tappeto, le fughe
+  delle piastrelle, la base del divano) e le due **blu** su due bordi perpendicolari ai primi;
+- metti la **croce gialla** sul punto del pavimento che diventa l'origine della scena;
+- dai la scala con il **segmento arancione** (una distanza nota sul pavimento) o con l'altezza della camera.
+- facoltativo, **Ricava la luce da un'ombra**: punto bianco alla base di un oggetto verticale, punto giallo
+  in cima, punto viola sulla punta della sua ombra a terra; il sole di Stage si gira come nella foto.
+
+Per una **foto frontale** (la camera guarda dritta una parete, quindi i bordi trasversali restano
+paralleli) scegli **1 punto di fuga**: le due linee rosse vanno in profondità, la linea blu segue un bordo
+orizzontale e la focale si ricava dal rettangolo verde messo su una forma del pavimento di misure note
+(una piastrella, il tappeto), oppure la scrivi a mano.
+
+Mentre trascini un punto, una **lente** mostra la foto ingrandita attorno a lui; tieni premuto **Shift**
+per i movimenti fini.
+
+La camera segue le linee mentre le trascini (focale, altezza, inclinazione e roll) e la griglia del
+pavimento combacia con la foto. Poi piazzi i blocchi sugli oggetti veri. La foto si vede solo nella
+vista camera: non entra nel video guida, nelle immagini guida né nel pacchetto, e si suppone non
+ritagliata (centro ottico al centro). Resta salvata nel progetto.
 
 ## Struttura del progetto
 

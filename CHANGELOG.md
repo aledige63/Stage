@@ -5,6 +5,71 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 
 ## [Unreleased]
 
+### Added
+- **Gizmo shortcuts and fine movement**: in the director view **M**, **R** and **S** switch the gizmo to
+  move, rotate and scale (not while the camera view has the keyboard, where R and S move the camera).
+  Holding **Shift** while dragging the gizmo moves, rotates or scales five times slower, for objects,
+  camera and target; pressing or releasing Shift mid-drag does not make the object jump.
+- **Scale from one side**: with this option (shown in Scale mode) dragging a scale handle stretches the
+  object from the side you grab while the opposite side stays in place, also on rotated objects.
+- **Right-click menu** in the director view and in the scene list (a still right-click; dragging with
+  the right button still pans): move / rotate / scale, extrude the clicked face (attached or separate),
+  duplicate, group / ungroup, leave the group, hide, cast shadow, delete. On empty floor it adds an
+  object exactly where you clicked.
+- **Duplicate** (**Ctrl+D**, or the button in the object, group and selection panels): the copy is placed
+  next to the original, shifted along X by the width of the selection, so a second cushion lands beside
+  the first. A whole group becomes a new group with the same name; a piece copied from inside its group
+  stays in that group (the second armrest belongs to the sofa). Animations are copied too. Objects
+  imported from Blender are not duplicated.
+- **Groups of objects**: **Shift+click** (in the director view or in the scene list) selects several
+  objects, which then move and rotate together; **Ctrl+G** groups them. A click on a member selects the
+  whole group, a double-click (or a click in the list) selects that piece alone; **Ctrl+Shift+G**
+  ungroups. The group panel sets name, color and shadow of all members, ungroups or deletes the group.
+  Selected objects are outlined in the director view (orange; the rest of the group in blue). Groups are
+  saved in the project; the package for the Compiler does not change yet.
+- A still click on a gizmo handle now selects the object behind it (dragging the handle still moves).
+- **Several keyframes at once**: **Shift+click** adds or removes keyframes from the selection, across the
+  camera and object tracks. Dragging one moves the whole group by the same time (frame by frame, stopping
+  at the ends of the timeline); **Delete** removes them all in one undo step; a plain click goes back to a
+  single keyframe.
+
+### Fixed
+- **Sizes of rotated objects** in the scene description and in the package manifest: the height is now
+  the object's side that stands most vertical in the scene. A panel laid flat as a floor was described as
+  15 m tall; now it is about 15.1 m long, 11.2 m wide and 0.05 m tall.
+
+### Changed
+- The keyframe panel under the timeline has a fixed height (taller when the timeline is narrow), so
+  selecting a keyframe no longer shifts the tracks up or down.
+- **Extrude a face** of a cube or panel: point the mouse at a face in the director view and press **E**,
+  or use the six buttons in the object panel. A new block is added against that face (same rotation,
+  section, color and role), selected and ready to pull with scale from one side: L shapes, steps, corner
+  sofas, counters. The new piece joins the block's group (a group is created if missing, named after
+  the block), so the shape grows as one object; **Shift+E** (or Shift+click on the buttons) adds it as a
+  separate object instead. On a selected block, the face under the mouse lights up before you press E.
+- **Light direction**: in the guide-video style, **Choose the light direction** sets where the sun comes
+  from (azimuth and height), with the shadows updating live; the sun shows as a yellow sphere in the
+  director view. With an environment photo, **Get the light from a shadow** takes three points (the base
+  of an upright object, its top, the tip of its shadow) and turns Stage's light to match the photo.
+- **Shadows can be turned off**: per object (**Casts a shadow**) or for the whole scene (**Object
+  shadows** in the guide-video style), in the preview and in the guide video.
+- **Environment photo with camera matching**: load a photo of the real place (Environment photo
+  section) and Stage works out the camera from it, as fSpy does. Drag two red lines onto two parallel
+  edges of the floor and two blue lines onto two edges at right angles to them; the two vanishing
+  points give focal length, tilt and roll. A yellow cross on the floor sets the origin of the scene,
+  and a known distance on the floor (or the camera height) sets the scale. The camera follows the
+  lines as you drag them, so the floor grid lines up with the photo; then the blocks go on the real
+  objects. The photo fills the frame (cropped at the center), is shown only in the camera view with
+  adjustable opacity, and never appears in the guide video, the guide images or the package (the
+  project attached to the package keeps the photo's name and lines, not the picture). It is saved in
+  the project, reduced to 2560 px on the long side, and restored by the browser autosave.
+  For **frontal photos** (the camera looks straight at a wall, so the crosswise lines stay
+  parallel), the **1 vanishing point** mode uses two red lines going into depth and one blue
+  horizontal line, and takes the focal length from a green rectangle placed on a floor shape of
+  known size (a tile, a rug), or from a focal length you type. While you drag a point, a
+  magnifier shows the photo four times larger around it, in the opposite corner of the frame;
+  holding Shift moves the point five times slower.
+
 ## [0.10.60] — 2026-12-14
 
 ### Added

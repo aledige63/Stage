@@ -171,3 +171,24 @@ describe('camera ferma: nessuna frase sul movimento fluido', () => {
     expect(generatePrompt(store.getState())).toContain('Smooth, stable, cinematic camera motion.');
   });
 });
+
+describe('misure degli oggetti ruotati', () => {
+  type V = [number, number, number];
+  it('un pannello disteso è basso; un blocco coricato scambia altezza e lunghezza', async () => {
+    const { uprightSize, sizeText } = await import('../export/prompt');
+    const base = { id: 'p', name: 'Pannello 1', tone: 0.55, pos: [0, 0, 0] as V };
+    // pannello 2×2×0,05 scalato 7,55 × 5,6: disteso (−90° attorno a X) è un piano di 15,1 × 11,2 m
+    const floor = { ...base, kind: 'pannello' as const, scale: [7.55, 5.6, 1] as V, rot: [-90, 0, 0] as V, label: 'Floor' };
+    const u = uprightSize(floor)!;
+    expect(u[0]).toBeCloseTo(15.1, 6);
+    expect(u[1]).toBeCloseTo(11.2, 6);
+    expect(u[2]).toBeCloseTo(0.05, 6);
+    expect(sizeText(floor)).toBe('about 15.1 m long, 11.2 m wide and 0.05 m tall');
+    // pannello in piedi, ruotato solo attorno alla verticale: come prima (alto 11,2 m)
+    const wall = { ...floor, rot: [0, 35, 0] as V };
+    expect(uprightSize(wall)!.map(x => +x.toFixed(4))).toEqual([15.1, 0.05, 11.2]);
+    // blocco 0,5 × 2 × 0,8 coricato su un fianco (90° attorno a Z): alto 0,5, lungo 2
+    const block = { ...base, kind: 'cubo' as const, scale: [0.5, 2, 0.8] as V, rot: [0, 20, 90] as V };
+    expect(uprightSize(block)!.map(x => +x.toFixed(4))).toEqual([2, 0.8, 0.5]);
+  });
+});

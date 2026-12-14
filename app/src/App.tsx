@@ -3,6 +3,8 @@ import { Engine } from './engine/Engine';
 import { Panel, RightPanel } from './ui/Panel';
 import { Timeline } from './ui/Timeline';
 import { ProjectBar } from './ui/ProjectBar';
+import { PhotoOverlay } from './ui/PhotoTool';
+import { SceneMenu } from './ui/SceneMenu';
 import { setState, useApp } from './store';
 import { useT, type TKey } from './i18n';
 
@@ -50,6 +52,7 @@ export default function App() {
             <div className="shot-area" ref={shotArea} tabIndex={0}>
               <div className={lightBg ? 'shot-frame ov-dark' : 'shot-frame'} ref={shotFrame}>
                 <canvas ref={shotCanvas} />
+                <PhotoOverlay />
                 {thirds && (
                   <div className="thirds"><i /><i /><i /><i /></div>
                 )}
@@ -76,6 +79,7 @@ export default function App() {
         <Timeline />
       </div>
       <RightPanel />
+      <SceneMenu />
     </div>
   );
 }

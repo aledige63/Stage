@@ -8,7 +8,7 @@ import { seek } from './timeline';
 // che è salvato nei keyframe.
 
 const DOC_KEYS = [
-  'keyframes', 'lock', 'subjectId', 'objects', 'blenderScene', 'style', 'handheld', 'duration', 'fps', 'aspect', 'loop',
+  'keyframes', 'lock', 'subjectId', 'objects', 'groups', 'blenderScene', 'photo', 'style', 'handheld', 'duration', 'fps', 'aspect', 'loop',
 ] as const;
 
 type Doc = Pick<AppState, (typeof DOC_KEYS)[number]>;
@@ -58,10 +58,11 @@ function apply(doc: Doc) {
   applying = true;
   try {
     const s = store.getState();
-    const selectedId = isCameraSel(s.selectedId) || doc.objects.some(o => o.id === s.selectedId) ? s.selectedId : null;
+    const selectedId = isCameraSel(s.selectedId) || doc.objects.some(o => o.id === s.selectedId) || doc.groups.some(g => g.id === s.selectedId) ? s.selectedId : null;
+    const selectedIds = s.selectedIds.filter(id => doc.objects.some(o => o.id === id));
     const selectedKey = doc.keyframes.some(k => k.id === s.selectedKey) ? s.selectedKey : null;
     const selectedObjKey = doc.objects.some(o => o.keys?.some(k => k.id === s.selectedObjKey)) ? s.selectedObjKey : null;
-    setState({ ...doc, selectedId, selectedKey, selectedObjKey, pendingPoses: {}, playing: false });
+    setState({ ...doc, selectedId, selectedIds, selectedKey, selectedObjKey, pendingPoses: {}, playing: false });
     // la camera segue la timeline ripristinata
     seek(Math.min(store.getState().time, doc.duration));
   } finally {

@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { CAMERA_SEL, colorCss, flashNotice, isCameraSel, MANNEQUIN_HEIGHT, objectHeight, store, setState, TARGET_SEL, type AppState, type CameraState, type ObjectKind, type StyleState, type Vec3 } from '../store';
+import { BASE_SIZE, CAMERA_SEL, DEFAULT_LIGHT, colorCss, flashNotice, isCameraSel, MANNEQUIN_HEIGHT, objectHeight, objectSize, store, setState, TARGET_SEL, type AppState, type CameraState, type ObjectPose, type ObjectKind, type StyleState, type Vec3 } from '../store';
 import {
   applyToCamera, aspectValue, cameraQuaternion, crane, distance, dolly, dollyBlocked, moveCameraTo, orbit, pan, pedestal, roll, rollCameraTo, rotateCameraTo, step, tilt,
   truck, zoom,
 } from './cameraOps';
 import { buildEnvironment } from './environment';
+import { lightVector } from './photoMatch';
 import { buildMannequin } from './mannequin';
 import { applyPose } from './pose';
 import { held, KEYMAP } from './input';
@@ -14,11 +15,26 @@ import { samplePath } from './interpolation';
 import { handheldShake, type Shake } from './handheld';
 import { parseScene } from './blenderImport';
 import { continuousEuler } from './rotation';
-import { advance, bindTimelineShortcuts, moveObject, pause, setLock } from '../timeline';
+import { advance, bindTimelineShortcuts, canExtrude, extrudeObject, moveObject, moveObjects, pause, setLock } from '../timeline';
+import { bindGroupShortcuts, clickObject, enterObject, openSceneMenu, selectionIds } from '../groups';
+import { faceFromNormal, type BoxFace } from './extrude';
 import { bodyPoseAt, cameraAt, currentPose, effectiveCamera, followMode, lockOffsetFor, objectAt, sampleCameraPath, sampleObjectPath, toBaseCamera } from './subjectMotion';
 import { bindHistoryShortcuts } from '../history';
 
 const DEG = Math.PI / 180;
+/** Shift: il gizmo si muove a questa frazione della velocità */
+const FINE_GIZMO = 0.2;
+
+interface GizmoDrag {
+  pos0: THREE.Vector3;
+  scale0: THREE.Vector3;
+  /** scala da un lato: lato afferrato lungo X, Y, Z dell'oggetto (+1, -1, 0 = asse non trascinato) */
+  sides: Vec3;
+  shift: boolean;
+  rawP: THREE.Vector3; rawQ: THREE.Quaternion; rawS: THREE.Vector3;
+  appP: THREE.Vector3; appQ: THREE.Quaternion; appS: THREE.Vector3;
+  lastP: THREE.Vector3; lastQ: THREE.Quaternion; lastS: THREE.Vector3;
+}
 
 export interface EngineElements {
   shotArea: HTMLElement;
@@ -108,6 +124,9 @@ export class Engine {
 
   // elementi visibili solo in vista regia
   private helpers = new THREE.Group();
+  private sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  /** in vista regia: da dove arriva la luce scelta dall'utente */
+  private sunMark = new THREE.Group();
   private proxyCam = new THREE.PerspectiveCamera();
   private camHelper: THREE.CameraHelper;
   private camBody: THREE.Mesh;
@@ -137,6 +156,24 @@ export class Engine {
   private raf = 0;
   private last = performance.now();
   private fast = false;
+  /** perno del gizmo quando si muovono più oggetti insieme (gruppo o selezione con Shift) */
+  private pivot = new THREE.Object3D();
+  /** trascinamento di più oggetti: matrice del perno e di ogni oggetto all'inizio */
+  private groupDrag: { pivot0Inv: THREE.Matrix4; members: Map<string, THREE.Matrix4> } | null = null;
+  /** contorni degli oggetti selezionati (solo vista regia) */
+  private outlines = new THREE.Group();
+  private outlinePairs: { line: THREE.LineSegments; mesh: THREE.Object3D }[] = [];
+  private outlineKey = '';
+  /** faccia di un blocco selezionato sotto il puntatore: si illumina (quella che E estruderebbe) */
+  private hoverFace: { id: string; face: BoxFace } | null = null;
+  private faceMark = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  );
+  /** Shift premuto: il gizmo si muove piano */
+  private shiftHeld = false;
+  /** trascinamento del gizmo in corso: posa di partenza, lati fermi per la scala, ancore del movimento fine */
+  private gizmoDrag: GizmoDrag | null = null;
   /** durante l'export l'anteprima si ferma per lasciare la GPU all'encoder */
   suspended = false;
 
@@ -146,7 +183,7 @@ export class Engine {
 
     // luci
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x5a5a5a, 1.4));
-    const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    const sun = this.sun;
     sun.position.set(4, 8, 5);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -173,17 +210,29 @@ export class Engine {
     this.gizmo.addEventListener('dragging-changed', e => {
       const dragging = (e as unknown as { value: boolean }).value;
       this.orbitControls.enabled = !dragging;
-      if (dragging) pause();
+      if (dragging) {
+        pause();
+        return;
+      }
+      this.gizmoDrag = null;
+      this.groupDrag = null;
       // a fine trascinamento le maniglie tornano esattamente su camera e target
-      else if (isCameraSel(store.getState().selectedId)) this.syncCameraHandles(store.getState(), true);
+      if (isCameraSel(store.getState().selectedId)) this.syncCameraHandles(store.getState(), true);
     });
+    this.gizmo.addEventListener('mouseDown', () => this.startGizmoDrag());
     this.gizmo.addEventListener('objectChange', () => {
+      this.refineGizmoDrag();
       if (this.gizmo.object === this.camHandle) this.writeBackCamera();
       else if (this.gizmo.object === this.targetHandle) this.writeBackTarget();
+      else if (this.gizmo.object === this.pivot) this.writeBackGroup();
       else this.writeBackSelected();
     });
     // maniglie invisibili a cui si aggancia il gizmo quando si seleziona camera o target
-    this.scene.add(this.camHandle, this.targetHandle);
+    this.scene.add(this.camHandle, this.targetHandle, this.pivot);
+    this.helpers.add(this.outlines);
+    this.faceMark.matrixAutoUpdate = false;
+    this.faceMark.visible = false;
+    this.helpers.add(this.faceMark);
 
     // camera disegnata in vista regia
     this.proxyCam.far = 1.2;
@@ -223,6 +272,15 @@ export class Engine {
       this.heightLine, this.heightLabel, this.objectPaths);
     this.scene.add(this.helpers);
 
+    // sole in vista regia: sfera gialla e linea tratteggiata verso l'origine
+    this.sunMark.add(
+      new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd23f })),
+      new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+        new THREE.LineDashedMaterial({ color: 0xffd23f, dashSize: 0.2, gapSize: 0.12 })),
+    );
+    this.helpers.add(this.sunMark);
+    this.syncLight(s);
+
     this.scene.add(this.blenderRoot);
     this.syncBlender(s);
     this.syncObjects(s);
@@ -232,6 +290,7 @@ export class Engine {
     this.bindDirectorInput();
     bindTimelineShortcuts(this.abort.signal);
     bindHistoryShortcuts(this.abort.signal);
+    bindGroupShortcuts(this.abort.signal);
 
     this.unsubscribe = store.subscribe((next, prev) => this.onStateChange(next, prev));
     this.resizeObserver = new ResizeObserver(() => this.layout());
@@ -265,9 +324,10 @@ export class Engine {
   private onStateChange(s: AppState, prev: AppState) {
     if (s.style !== prev.style) {
       this.env = buildEnvironment(this.scene, s.style, this.env);
+      if (s.style.light !== prev.style.light) this.syncLight(s);
     }
     if (s.blenderScene !== prev.blenderScene) this.syncBlender(s);
-    if (s.objects !== prev.objects || s.selectedId !== prev.selectedId || s.gizmo !== prev.gizmo || s.style !== prev.style || s.lock !== prev.lock) {
+    if (s.objects !== prev.objects || s.selectedId !== prev.selectedId || s.selectedIds !== prev.selectedIds || s.gizmo !== prev.gizmo || s.style !== prev.style || s.lock !== prev.lock) {
       this.syncObjects(s);
     }
     if (s.aspect !== prev.aspect) this.layout();
@@ -344,6 +404,20 @@ export class Engine {
     }
   }
 
+  /** Direzione del sole: quella scelta dall'utente o quella di sempre. */
+  private syncLight(s: AppState) {
+    const v = lightVector(s.style.light ?? DEFAULT_LIGHT);
+    // la distanza non cambia la luce (è parallela): conta per la camera delle ombre
+    this.sun.position.set(v[0] * 15, v[1] * 15, v[2] * 15);
+    this.sunMark.visible = !!s.style.light;
+    this.sunMark.position.copy(this.sun.position).multiplyScalar(0.4);
+    const line = this.sunMark.children[1] as THREE.Line;
+    const pos = line.geometry.attributes.position as THREE.BufferAttribute;
+    pos.setXYZ(1, -this.sunMark.position.x, -this.sunMark.position.y, -this.sunMark.position.z);
+    pos.needsUpdate = true;
+    line.computeLineDistances();
+  }
+
   private syncBlender(s: AppState) {
     const b = s.blenderScene;
     this.blenderRoot.position.set(...(b?.offset ?? [0, 0, 0]));
@@ -400,14 +474,23 @@ export class Engine {
       if (o.kind === 'manichino') (node.userData.mat as THREE.MeshStandardMaterial).color.set(color);
       else if (o.kind === 'importato') applySceneLook(node, color, s.style.sceneLook);
       else ((node as THREE.Mesh).material as THREE.MeshStandardMaterial).color.set(color);
+      // ombre: si possono togliere a tutta la scena (stile) o a un oggetto
+      const cast = s.style.shadows !== false && !o.noShadow;
+      node.traverse(c => { if ((c as THREE.Mesh).isMesh) c.castShadow = cast; });
     }
     this.placeObjects();
+    const sel = selectionIds(s);
+    this.syncOutlines(s, sel);
 
     if (isCameraSel(s.selectedId)) {
       this.attachCameraGizmo(s);
       return;
     }
     this.gizmo.space = 'world';
+    if (sel.length > 1) {
+      this.attachGroupGizmo(s, sel);
+      return;
+    }
     const selected = s.selectedId ? this.nodes.get(s.selectedId) : undefined;
     if (selected) {
       if (this.gizmo.object !== selected) this.gizmo.attach(selected);
@@ -421,6 +504,128 @@ export class Engine {
       this.gizmo.showY = true;
     } else if (this.gizmo.object) {
       this.gizmo.detach();
+    }
+  }
+
+  /**
+   * Più oggetti insieme: il gizmo si aggancia a un perno al centro del loro ingombro. Si spostano e
+   * ruotano come un blocco unico (niente scala); con un manichino nel gruppo si ruota solo attorno
+   * alla verticale.
+   */
+  private attachGroupGizmo(s: AppState, ids: string[]) {
+    if (!this.gizmo.dragging) {
+      const box = new THREE.Box3();
+      for (const id of ids) {
+        const n = this.nodes.get(id);
+        if (n) box.expandByObject(n);
+      }
+      if (!box.isEmpty()) box.getCenter(this.pivot.position);
+      this.pivot.quaternion.identity();
+      this.pivot.scale.set(1, 1, 1);
+      this.pivot.updateMatrixWorld();
+    }
+    if (this.gizmo.object !== this.pivot) this.gizmo.attach(this.pivot);
+    const mode = s.gizmo === 'rotate' ? 'rotate' : 'translate';
+    this.gizmo.setMode(mode);
+    const onlyY = mode === 'rotate' && ids.some(id => s.objects.find(o => o.id === id)?.kind === 'manichino');
+    this.gizmo.showX = !onlyY;
+    this.gizmo.showZ = !onlyY;
+    this.gizmo.showY = true;
+  }
+
+  /** Il perno si è mosso: ogni oggetto segue con la stessa trasformazione, dall'inizio del trascinamento. */
+  private writeBackGroup() {
+    const g = this.groupDrag;
+    if (!g) return;
+    this.pivot.updateMatrix();
+    const delta = this.pivot.matrix.clone().multiply(g.pivot0Inv);
+    const s = store.getState();
+    const patches: Record<string, Partial<ObjectPose>> = {};
+    for (const [id, m0] of g.members) {
+      const o = s.objects.find(x => x.id === id);
+      if (!o) continue;
+      const p = new THREE.Vector3();
+      const q = new THREE.Quaternion();
+      const sc = new THREE.Vector3();
+      delta.clone().multiply(m0).decompose(p, q, sc);
+      if (o.kind === 'manichino') {
+        const f = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+        patches[id] = { pos: p.toArray() as Vec3, rot: [0, Math.atan2(f.x, f.z) / DEG, 0] };
+      } else {
+        patches[id] = { pos: p.toArray() as Vec3, rot: continuousEuler(q, currentPose(s, o).rot) };
+      }
+    }
+    moveObjects(patches);
+  }
+
+  /**
+   * Contorni degli oggetti selezionati in vista regia: arancio l'oggetto su cui si lavora (o tutti, se
+   * selezionati insieme), azzurro gli altri membri del suo gruppo.
+   */
+  private syncOutlines(s: AppState, sel: string[]) {
+    const cur = s.objects.find(o => o.id === s.selectedId);
+    const soft = new Set<string>();
+    if (cur?.groupId) for (const o of s.objects) if (o.groupId === cur.groupId && !sel.includes(o.id)) soft.add(o.id);
+    // si ricostruiscono solo se cambia cosa evidenziare (non a ogni movimento del gizmo)
+    const key = [...sel, '|', ...soft, '|', ...[...sel, ...soft].map(id => (this.nodes.get(id)?.visible ? 1 : 0))].join(',');
+    if (key === this.outlineKey) return;
+    this.outlineKey = key;
+    for (const { line } of this.outlinePairs) {
+      line.geometry.dispose();
+      (line.material as THREE.Material).dispose();
+    }
+    this.outlines.clear();
+    this.outlinePairs = [];
+    const strong = new Set(sel);
+    const add = (id: string, color: number, opacity: number) => {
+      const node = this.nodes.get(id);
+      if (!node || !node.visible) return;
+      node.traverse(m => {
+        const mesh = m as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.geometry) return;
+        const line = new THREE.LineSegments(
+          new THREE.EdgesGeometry(mesh.geometry, 30),
+          new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }),
+        );
+        line.matrixAutoUpdate = false;
+        this.outlines.add(line);
+        this.outlinePairs.push({ line, mesh });
+      });
+    };
+    for (const id of strong) add(id, 0xffa040, 1);
+    for (const id of soft) add(id, 0x6cc4ff, 0.7);
+    this.updateOutlines();
+  }
+
+  /** Faccia illuminata: un rettangolo sulla faccia del blocco, che segue il blocco. */
+  private updateFaceMark() {
+    const f = this.hoverFace;
+    const node = f ? this.nodes.get(f.id) : undefined;
+    const kind = node?.userData.kind as 'cubo' | 'pannello' | undefined;
+    if (!f || !node || !kind || !BASE_SIZE[kind]) {
+      this.faceMark.visible = false;
+      return;
+    }
+    const base = BASE_SIZE[kind];
+    const i = f.face.axis;
+    const pos = new THREE.Vector3();
+    pos.setComponent(i, (f.face.sign * base[i]) / 2);
+    // il piano (normale +Z) girato sull'asse della faccia, grande quanto la faccia
+    const q = new THREE.Quaternion();
+    let size: [number, number] = [base[0], base[1]];
+    if (i === 0) { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2); size = [base[2], base[1]]; }
+    if (i === 1) { q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2); size = [base[0], base[2]]; }
+    node.updateWorldMatrix(true, false);
+    this.faceMark.matrix.copy(node.matrixWorld).multiply(new THREE.Matrix4().compose(pos, q, new THREE.Vector3(size[0], size[1], 1)));
+    this.faceMark.visible = true;
+  }
+
+  /** I contorni seguono gli oggetti (animazioni, trascinamenti). */
+  private updateOutlines() {
+    this.updateFaceMark();
+    for (const { line, mesh } of this.outlinePairs) {
+      mesh.updateWorldMatrix(true, false);
+      line.matrix.copy(mesh.matrixWorld);
     }
   }
 
@@ -483,6 +688,81 @@ export class Engine {
     setState({ camera: toBaseCamera(s, { ...effectiveCamera(s), target: point }) });
   }
 
+  /** Inizio di un trascinamento del gizmo: si ricordano la posa e, nella scala, il lato afferrato. */
+  private startGizmoDrag() {
+    const node = this.gizmo.object;
+    if (!node) return;
+    if (node === this.pivot) {
+      this.pivot.updateMatrix();
+      const members = new Map<string, THREE.Matrix4>();
+      for (const id of selectionIds(store.getState())) {
+        const n = this.nodes.get(id);
+        if (!n) continue;
+        n.updateMatrix();
+        members.set(id, n.matrix.clone());
+      }
+      this.groupDrag = { pivot0Inv: this.pivot.matrix.clone().invert(), members };
+    }
+    const sides: Vec3 = [0, 0, 0];
+    const axis = this.gizmo.axis ?? '';
+    if (this.gizmo.mode === 'scale' && axis !== 'XYZ') {
+      // lato afferrato: verso del punto preso rispetto al centro, lungo ogni asse dell'oggetto
+      ['X', 'Y', 'Z'].forEach((name, i) => {
+        if (!axis.includes(name)) return;
+        const dir = new THREE.Vector3(i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0).applyQuaternion(node.quaternion);
+        // pointStart: punto preso, relativo al centro (proprietà del gizmo non dichiarata nei tipi)
+        const d = (this.gizmo as unknown as { pointStart: THREE.Vector3 }).pointStart.dot(dir);
+        sides[i] = Math.abs(d) < 1e-6 ? 0 : Math.sign(d);
+      });
+    }
+    const p = node.position.clone();
+    const q = node.quaternion.clone();
+    const sc = node.scale.clone();
+    this.gizmoDrag = {
+      pos0: p.clone(), scale0: sc.clone(), sides, shift: this.shiftHeld,
+      rawP: p.clone(), rawQ: q.clone(), rawS: sc.clone(),
+      appP: p.clone(), appQ: q.clone(), appS: sc.clone(),
+      lastP: p.clone(), lastQ: q.clone(), lastS: sc.clone(),
+    };
+  }
+
+  /**
+   * Il gizmo calcola la posa dall'inizio del trascinamento: qui la si rallenta con Shift (ripartendo
+   * da dove si è arrivati quando Shift cambia, senza salti) e, nella scala da un lato, si sposta
+   * l'oggetto perché il lato opposto resti fermo.
+   */
+  private refineGizmoDrag() {
+    const d = this.gizmoDrag;
+    const node = this.gizmo.object;
+    if (!d || !node) return;
+    if (this.shiftHeld !== d.shift) {
+      d.shift = this.shiftHeld;
+      d.rawP.copy(node.position); d.rawQ.copy(node.quaternion); d.rawS.copy(node.scale);
+      d.appP.copy(d.lastP); d.appQ.copy(d.lastQ); d.appS.copy(d.lastS);
+    }
+    const k = d.shift ? FINE_GIZMO : 1;
+    const p = d.appP.clone().add(node.position.clone().sub(d.rawP).multiplyScalar(k));
+    const delta = node.quaternion.clone().multiply(d.rawQ.clone().invert());
+    const q = new THREE.Quaternion().slerp(delta, k).multiply(d.appQ);
+    const sc = d.appS.clone().add(node.scale.clone().sub(d.rawS).multiplyScalar(k));
+
+    const s = store.getState();
+    const o = s.objects.find(x => x.id === node.userData.id);
+    const base = o ? objectSize(o, [1, 1, 1]) : null;
+    if (this.gizmo.mode === 'scale' && s.scaleFromSide && base && d.sides.some(v => v !== 0)) {
+      p.copy(d.pos0);
+      for (let i = 0; i < 3; i++) {
+        if (!d.sides[i]) continue;
+        const dir = new THREE.Vector3(i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0).applyQuaternion(q);
+        p.addScaledVector(dir, (d.sides[i] * base[i] * (sc.getComponent(i) - d.scale0.getComponent(i))) / 2);
+      }
+    }
+    node.position.copy(p);
+    node.quaternion.copy(q);
+    node.scale.copy(sc);
+    d.lastP.copy(p); d.lastQ.copy(q); d.lastS.copy(sc);
+  }
+
   private writeBackSelected() {
     const node = this.gizmo.object;
     if (!node) return;
@@ -520,6 +800,8 @@ export class Engine {
 
     area.addEventListener('contextmenu', e => e.preventDefault(), { signal });
     area.addEventListener('pointerdown', e => {
+      // con lo strumento della foto aperto la camera la decidono le linee: niente orbite col mouse
+      if (store.getState().photoEditing) return;
       area.focus();
       pause();
       area.setPointerCapture(e.pointerId);
@@ -551,6 +833,7 @@ export class Engine {
 
     area.addEventListener('wheel', e => {
       e.preventDefault();
+      if (store.getState().photoEditing) return;
       pause();
       const c = cam();
       const delta = Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 100);
@@ -588,18 +871,81 @@ export class Engine {
   // -------------------------------------------------------------------------
 
   private bindDirectorInput() {
+    // Shift dal puntatore (prima del gizmo, che ascolta lo stesso elemento) e dalla tastiera
+    const shift = (e: PointerEvent | KeyboardEvent) => { this.shiftHeld = e.shiftKey; };
+    this.els.dirCanvas.addEventListener('pointermove', shift, { capture: true, signal: this.abort.signal });
+    this.els.dirCanvas.addEventListener('pointerdown', shift, { capture: true, signal: this.abort.signal });
+    window.addEventListener('keydown', shift, { signal: this.abort.signal });
+    window.addEventListener('keyup', shift, { signal: this.abort.signal });
+
     const canvas = this.els.dirCanvas;
     const signal = this.abort.signal;
     const raycaster = new THREE.Raycaster();
     let down: { x: number; y: number; onGizmo: boolean } | null = null;
+    /** ultima posizione del puntatore sulla vista regia (per il tasto E) */
+    let hover: { x: number; y: number } | null = null;
+    /** faccia di un blocco sotto il puntatore, o null */
+    const faceAt = (x: number, y: number) => {
+      const rect = canvas.getBoundingClientRect();
+      raycaster.setFromCamera(new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1), this.dirCam);
+      const hit = raycaster.intersectObjects([...this.nodes.values()], true).find(h => isShown(h.object));
+      let node: THREE.Object3D | null = hit?.object ?? null;
+      while (node && node.userData.id === undefined) node = node.parent;
+      const id = node?.userData.id as string | undefined;
+      const o = id ? store.getState().objects.find(x => x.id === id) : undefined;
+      if (!hit?.face || !node || !canExtrude(o)) return null;
+      // normale della faccia colpita, riportata nel sistema dell'oggetto
+      const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
+        .applyQuaternion(node.getWorldQuaternion(new THREE.Quaternion()).invert());
+      return { id: o.id, face: faceFromNormal(n) };
+    };
+    canvas.addEventListener('pointermove', e => {
+      hover = { x: e.clientX, y: e.clientY };
+      // faccia illuminata: solo sui blocchi selezionati (o nel gruppo selezionato), e non mentre si trascina
+      const f = e.buttons ? null : faceAt(e.clientX, e.clientY);
+      this.hoverFace = f && selectionIds(store.getState()).includes(f.id) ? f : null;
+    }, { signal });
+    canvas.addEventListener('pointerleave', () => { hover = null; this.hoverFace = null; }, { signal });
+
+    // E: estrude la faccia del blocco sotto il puntatore (il pezzo entra nel gruppo); Shift+E: pezzo staccato
+    window.addEventListener('keydown', e => {
+      if (e.code !== 'KeyE' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !hover) return;
+      const el = e.target as Element | null;
+      if (el?.closest?.('input, textarea, select, .shot-area')) return;
+      const f = faceAt(hover.x, hover.y);
+      if (!f) {
+        flashNotice('notice.extrudeHover');
+        return;
+      }
+      e.preventDefault();
+      extrudeObject(f.id, f.face, e.shiftKey);
+      this.hoverFace = null;
+    }, { signal });
 
     canvas.addEventListener('pointerdown', e => {
       down = { x: e.clientX, y: e.clientY, onGizmo: this.gizmo.axis !== null || this.gizmo.dragging };
     }, { signal });
 
     canvas.addEventListener('pointerup', e => {
-      if (!down || down.onGizmo || e.button !== 0) { down = null; return; }
+      // destro fermo: menu della scena (destro trascinato sposta la vista, come prima)
+      if (down && e.button === 2 && Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 4) {
+        down = null;
+        const rect = canvas.getBoundingClientRect();
+        raycaster.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), this.dirCam);
+        const hit = raycaster.intersectObjects([...this.nodes.values()], true).find(h => isShown(h.object));
+        let obj: THREE.Object3D | null = hit?.object ?? null;
+        while (obj && obj.userData.id === undefined) obj = obj.parent;
+        const floorHit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+        const floor = floorHit ? (floorHit.toArray() as Vec3) : undefined;
+        const f = obj ? faceAt(e.clientX, e.clientY) : null;
+        openSceneMenu(e.clientX, e.clientY, obj?.userData.id as string | undefined, { face: f?.face, floor });
+        return;
+      }
+      if (!down || e.button !== 0) { down = null; return; }
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      // un clic fermo sopra una maniglia del gizmo vale come clic sulla scena (gli oggetti vicini
+      // stanno spesso sotto le frecce); trascinare la maniglia invece muove l'oggetto
+      const onGizmo = down.onGizmo;
       down = null;
       if (moved > 4) return;
       const rect = canvas.getBoundingClientRect();
@@ -612,10 +958,25 @@ export class Engine {
       // camera e target si scelgono per vicinanza sullo schermo (sono piccoli); sopra un oggetto
       // il target vince solo se il clic è proprio sul rombo
       const near = this.pickCamera(e.clientX - rect.left, e.clientY - rect.top, rect, !!hit);
-      if (near) { setState({ selectedId: near }); return; }
+      if (near) { setState({ selectedId: near, selectedIds: [] }); return; }
       let obj: THREE.Object3D | null = hit?.object ?? null;
       while (obj && obj.userData.id === undefined) obj = obj.parent;
-      setState({ selectedId: (obj?.userData.id as string | undefined) ?? null });
+      // sopra il gizmo, un clic nel vuoto non toglie la selezione
+      if (onGizmo && !obj) return;
+      clickObject((obj?.userData.id as string | undefined) ?? null, e.shiftKey);
+    }, { signal });
+
+    // doppio clic: l'oggetto stesso, anche dentro un gruppo
+    canvas.addEventListener('dblclick', e => {
+      const rect = canvas.getBoundingClientRect();
+      raycaster.setFromCamera(new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      ), this.dirCam);
+      const hit = raycaster.intersectObjects([...this.nodes.values()], true).find(h => isShown(h.object));
+      let obj: THREE.Object3D | null = hit?.object ?? null;
+      while (obj && obj.userData.id === undefined) obj = obj.parent;
+      if (obj) enterObject(obj.userData.id as string);
     }, { signal });
   }
 
@@ -788,6 +1149,7 @@ export class Engine {
     const s = store.getState();
     const camera = effectiveCamera(s);
     this.placeObjects();
+    this.updateOutlines();
     applyToCamera(this.shotCam, camera, aspectValue(s.aspect), handheldShake(s.handheld, s.time));
     this.updateHelpers(camera);
     if (isCameraSel(s.selectedId)) this.syncCameraHandles(s);

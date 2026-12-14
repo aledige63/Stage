@@ -1,5 +1,15 @@
 import { store, type AppState } from '../store';
 import { SAVED_KEYS, projectFileOf } from '../project';
+
+/**
+ * Il progetto allegato al pacchetto. La foto dell'ambiente resta fuori (restano nome, misure e
+ * allineamento): portarla nel pacchetto va prima concordato con il Compiler.
+ */
+export function packageProjectFile(snap: Parameters<typeof projectFileOf>[0]) {
+  const file = projectFileOf(snap);
+  if (file.data.photo) file.data = { ...file.data, photo: { ...file.data.photo, data: '' } };
+  return file;
+}
 import { t } from '../i18n';
 import { exportSize, exportStill, exportVideo, type Resolution } from './video';
 import { generateCompilerPrompt, generatePicturePrompt } from './prompt';
@@ -107,7 +117,7 @@ export async function exportPackage(opts: {
       });
     }
     if (opts.parts.project) {
-      files.push({ id: 'project', path: 'auxiliary/project.stage.json', kind: 'json', mime: 'application/json', data: enc.encode(JSON.stringify(projectFileOf(snap), null, 2)) });
+      files.push({ id: 'project', path: 'auxiliary/project.stage.json', kind: 'json', mime: 'application/json', data: enc.encode(JSON.stringify(packageProjectFile(snap), null, 2)) });
     }
     opts.onProgress(0.9);
 

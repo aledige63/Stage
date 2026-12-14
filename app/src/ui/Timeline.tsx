@@ -4,6 +4,7 @@ import { EASING_LABELS, panDelta, segmentPath } from '../engine/interpolation';
 import {
   applyPreset, clearKeyframes, deleteKeyframe, deleteObjectKey, DURATION_MAX, DURATION_MIN, FPS_OPTIONS, jumpKey, keyOwner, pause, PRESETS, refreshKeyframe, refreshObjectKey,
   seek, setDuration, setFps, setKeyframe, setObjectKey, togglePlay, updateKeyframe, updateObjectKey, type PresetId,
+  focusKey, keyTimes, selectedKeyIds, selectSingleKey, shiftKeys, toggleKeySelection,
 } from '../timeline';
 import { objectLabel, useT, type TKey } from '../i18n';
 import { KeyMenu, type KeyMenuTarget } from './KeyMenu';
@@ -13,12 +14,58 @@ type OpenMenu = (e: React.MouseEvent, key: string, obj?: string) => void;
 
 const EASINGS: Easing[] = ['linear', 'in', 'out', 'inout', 'hold'];
 
+/** Gruppo di keyframe in trascinamento: tempo del puntatore all'inizio e tempi di partenza. */
+let groupDrag: { from: number; start: Map<string, number>; moved: boolean } | null = null;
+
+/** Keyframe selezionati, come stringa stabile per i selettori. */
+const useSelectedKeys = () => new Set(useApp(s => selectedKeyIds(s).join(',')).split(','));
+
+/**
+ * Pressione su un keyframe (camera o oggetto). Shift+clic lo aggiunge o lo toglie dalla selezione;
+ * un clic su un keyframe di un gruppo lo prepara a spostare tutto il gruppo; altrimenti lo seleziona da solo.
+ */
+function pressKey(e: React.PointerEvent, id: string, time: number, timeAt: (x: number) => number) {
+  e.stopPropagation();
+  pause();
+  groupDrag = null;
+  const ids = selectedKeyIds(store.getState());
+  const inGroup = ids.length > 1 && ids.includes(id);
+  // clic destro: seleziona senza spostare la testina (serve a "duplica qui")
+  if (e.button === 2) { if (!inGroup) selectSingleKey(id); else focusKey(id); return; }
+  if (e.shiftKey) { toggleKeySelection(id); return; }
+  e.currentTarget.setPointerCapture(e.pointerId);
+  if (inGroup) {
+    focusKey(id);
+    groupDrag = { from: timeAt(e.clientX), start: keyTimes(store.getState(), ids), moved: false };
+  } else {
+    selectSingleKey(id);
+  }
+  seek(time);
+}
+
+/** Trascinamento di un keyframe: tutto il gruppo, oppure quello solo. */
+function dragKey(e: React.PointerEvent, timeAt: (x: number) => number, single: (t: number) => void) {
+  if (e.buttons !== 1 || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+  if (groupDrag) {
+    groupDrag.moved = true;
+    shiftKeys(groupDrag.start, timeAt(e.clientX) - groupDrag.from);
+  } else {
+    single(timeAt(e.clientX));
+  }
+}
+
+/** Rilascio: un clic senza trascinare su un keyframe del gruppo lo seleziona da solo. */
+function releaseKey(id: string) {
+  if (groupDrag && !groupDrag.moved) selectSingleKey(id);
+  groupDrag = null;
+}
+
 function Track({ onMenu }: { onMenu: OpenMenu }) {
   const ref = useRef<HTMLDivElement>(null);
   const duration = useApp(s => s.duration);
   const time = useApp(s => s.time);
   const keyframes = useApp(s => s.keyframes);
-  const selectedKey = useApp(s => s.selectedKey);
+  const sel = useSelectedKeys();
   const t = useT();
 
   const pct = (x: number) => `${(x / duration) * 100}%`;
@@ -32,16 +79,6 @@ function Track({ onMenu }: { onMenu: OpenMenu }) {
     pause();
     e.currentTarget.setPointerCapture(e.pointerId);
     seek(timeAt(e.clientX));
-  };
-
-  const onKeyDown = (e: React.PointerEvent, k: Keyframe) => {
-    e.stopPropagation();
-    pause();
-    // clic destro: seleziona senza spostare la testina (serve a "duplica qui")
-    if (e.button === 2) { setState({ selectedKey: k.id, selectedObjKey: null }); return; }
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setState({ selectedKey: k.id, selectedObjKey: null });
-    seek(k.time);
   };
 
   const ticks = [];
@@ -76,13 +113,12 @@ function Track({ onMenu }: { onMenu: OpenMenu }) {
       {keyframes.map(k => (
         <div
           key={k.id}
-          className={`tl-key ${k.id === selectedKey ? 'on' : ''}`}
+          className={`tl-key ${sel.has(k.id) ? 'on' : ''}`}
           style={{ left: pct(k.time) }}
-          onPointerDown={e => onKeyDown(e, k)}
+          onPointerDown={e => pressKey(e, k.id, k.time, timeAt)}
           onContextMenu={e => onMenu(e, k.id)}
-          onPointerMove={e => {
-            if (e.buttons === 1 && e.currentTarget.hasPointerCapture(e.pointerId)) updateKeyframe(k.id, { time: timeAt(e.clientX) });
-          }}
+          onPointerMove={e => dragKey(e, timeAt, time => updateKeyframe(k.id, { time }))}
+          onPointerUp={() => releaseKey(k.id)}
           title={t('tl.dragKey', { t: k.time.toFixed(2) })}
         />
       ))}
@@ -96,7 +132,7 @@ function ObjectTrack({ obj, onMenu }: { obj: SceneObject; onMenu: OpenMenu }) {
   const ref = useRef<HTMLDivElement>(null);
   const duration = useApp(s => s.duration);
   const time = useApp(s => s.time);
-  const selected = useApp(s => s.selectedObjKey);
+  const sel = useSelectedKeys();
   const t = useT();
   const keys = obj.keys ?? [];
   const label = objectLabel(obj);
@@ -130,20 +166,12 @@ function ObjectTrack({ obj, onMenu }: { obj: SceneObject; onMenu: OpenMenu }) {
       {keys.map(k => (
         <div
           key={k.id}
-          className={`tl-key ${k.id === selected ? 'on' : ''}`}
+          className={`tl-key ${sel.has(k.id) ? 'on' : ''}`}
           style={{ left: pct(k.time) }}
-          onPointerDown={e => {
-            e.stopPropagation();
-            pause();
-            setState({ selectedObjKey: k.id, selectedKey: null, selectedId: obj.id });
-            if (e.button === 2) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            seek(k.time);
-          }}
+          onPointerDown={e => pressKey(e, k.id, k.time, timeAt)}
           onContextMenu={e => onMenu(e, k.id, obj.id)}
-          onPointerMove={e => {
-            if (e.buttons === 1 && e.currentTarget.hasPointerCapture(e.pointerId)) updateObjectKey(obj.id, k.id, { time: timeAt(e.clientX) });
-          }}
+          onPointerMove={e => dragKey(e, timeAt, time => updateObjectKey(obj.id, k.id, { time }))}
+          onPointerUp={() => releaseKey(k.id)}
           title={t('tl.dragSubjKey', { name: label, t: k.time.toFixed(2) })}
         />
       ))}
@@ -237,6 +265,7 @@ export function Timeline() {
   const objects = useApp(s => s.objects);
   const selectedId = useApp(s => s.selectedId);
   const selectedObjKey = useApp(s => s.selectedObjKey);
+  const multi = useApp(s => selectedKeyIds(s).length);
   const objectDirty = useApp(s => Object.keys(s.pendingPoses).length > 0);
   const t = useT();
   const [menu, setMenu] = useState<KeyMenuTarget | null>(null);
@@ -295,7 +324,7 @@ export function Timeline() {
       <Track onMenu={openMenu} />
       {lanes.map(o => <ObjectTrack key={o.id} obj={o} onMenu={openMenu} />)}
       {menu && <KeyMenu target={menu} onClose={closeMenu} />}
-      {selected ? <KeyEditor k={selected} /> : owner && ownerKey ? <ObjectKeyEditor obj={owner} k={ownerKey} /> : (
+      {multi > 1 ? <div className="tl-editor muted">{t('tl.multi', { n: multi })}</div> : selected ? <KeyEditor k={selected} /> : owner && ownerKey ? <ObjectKeyEditor obj={owner} k={ownerKey} /> : (
         <div className="tl-editor muted">
           {keyframes.length || anyObjectKeys ? t('tl.hintKeys') : t('tl.hintEmpty')}
         </div>
