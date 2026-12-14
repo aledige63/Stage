@@ -5,6 +5,8 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 
 ## [Unreleased]
 
+## [0.10.60] — 2026-12-14
+
 ### Added
 - **Standalone scene description** for the MiniMax Compiler's "description only" import: an English
   text that works without the guide video or images. It describes the opening composition (where each
@@ -329,6 +331,7 @@ First numbered release.
 - Italian and English interface.
 - Windows and macOS launchers; online version on GitHub Pages.
 
+[0.10.60]: https://github.com/aledige63/Stage/releases/tag/v0.10.60
 [0.10.50]: https://github.com/aledige63/Stage/releases/tag/v0.10.50
 [0.10.0]: https://github.com/aledige63/Stage/releases/tag/v0.10.0
 [0.6.0]: https://github.com/aledige63/Stage/releases/tag/v0.6.0
