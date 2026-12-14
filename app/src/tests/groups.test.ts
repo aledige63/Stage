@@ -66,14 +66,14 @@ describe('gruppi di oggetti', () => {
     const gid = groupSelection()!;
     moveObjects({ [a]: { pos: [1, 2, 3] }, [b]: { pos: [4, 5, 6] } });
     const d = JSON.parse(JSON.stringify(projectFileOf(store.getState())));
-    expect(d.data.groups).toEqual([{ id: gid, name: 'Gruppo 1' }]);
+    expect(d.data.groups).toEqual([{ id: gid, name: 'Gruppo 1', auto: true }]);
     expect(store.getState().objects.find(o => o.id === b)!.pos).toEqual([4, 5, 6]);
     // file con un gruppo valido, uno senza membri e uno con nome mancante
     d.data.groups.push({ id: 'grp-vuoto', name: 'x' }, { id: 'grp-rotto' });
     setState({ groups: [], objects: [] });
     await openProject(new File([JSON.stringify(d)], 'p.stage.json'));
     const s = store.getState();
-    expect(s.groups).toEqual([{ id: gid, name: 'Gruppo 1' }]);
+    expect(s.groups).toEqual([{ id: gid, name: 'Gruppo 1', auto: true }]);
     expect(s.objects.filter(o => o.groupId === gid)).toHaveLength(2);
   });
 });
@@ -89,7 +89,8 @@ describe('duplica', () => {
     let s = store.getState();
     const copy = s.objects.find(o => o.id === c1)!;
     expect(copy.pos[0]).toBeCloseTo(0.6, 9);
-    expect(copy.label).toBe('cushion');
+    // la copia è solo geometria: senza il nome dato, quindi niente nomi doppi nei testi
+    expect(copy.label).toBeUndefined();
     expect(copy.color).toBe('rosso');
     expect(s.selectedId).toBe(c1);
     // gruppo intero: copia in un gruppo nuovo con lo stesso nome
@@ -100,7 +101,7 @@ describe('duplica', () => {
     s = store.getState();
     expect(s.objects.length).toBe(before + 2);
     expect(s.groups).toHaveLength(2);
-    expect(s.groups[1].name).toBe(s.groups[0].name);
+    expect(s.groups[1].name).not.toBe(s.groups[0].name);
     expect(s.selectedId).toBe(s.groups[1].id);
     // un pezzo copiato da dentro il gruppo resta nel gruppo
     enterObject(a);

@@ -61,6 +61,11 @@ export type ObjectRole = 'subject' | 'prop' | 'helper';
 export interface ObjectGroup {
   id: string;
   name: string;
+  /**
+   * Nome automatico («Gruppo 3»), non dato dall'utente: il gruppo non entra nei testi né nel manifest
+   * come oggetto (resta solo nel video guida). Sparisce quando l'utente lo rinomina.
+   */
+  auto?: true;
 }
 
 /** Dove si è aperto il menu del clic destro: su un oggetto (e su quale faccia, se è un blocco) o nel vuoto. */

@@ -1,3 +1,4 @@
+import { groupInfo, ownerOf, removedParts, semanticState } from './semantic';
 import * as THREE from 'three';
 import { applyToCamera } from '../engine/cameraOps';
 import { panDelta } from '../engine/interpolation';
@@ -178,8 +179,9 @@ const SUPPORT_VERB: Record<Exclude<Posture, 'standing'>, string> = {
 export function supportOf(s: AppState, o: SceneObject, t = 0): SceneObject | null {
   if (!isMannequin(o) || postureOf(bodyPoseAt(o, t)) === 'standing') return null;
   const hip = bodyWorld(o, t, [[0, (0.95 * objectHeight(o)) / 1.8, 0]])[0];
-  for (const x of s.objects) {
-    if (x === o || x.hidden || isMannequin(x)) continue;
+  // i pezzi veri, anche quelli dentro un gruppo (la seduta è sulla base, non sull'ingombro del divano)
+  for (const x of [...s.objects, ...removedParts(s)]) {
+    if (x === o || x.hidden || isMannequin(x) || groupInfo(x)) continue;
     const p = objectAt(x, t);
     const d = objectSize(x, p.scale);
     if (!d) continue;
@@ -191,7 +193,7 @@ export function supportOf(s: AppState, o: SceneObject, t = 0): SceneObject | nul
     const dz = hip.z - p.pos[2];
     const lx = dx * Math.cos(a) + dz * Math.sin(a);
     const lz = -dx * Math.sin(a) + dz * Math.cos(a);
-    if (Math.abs(lx) <= d[0] / 2 + 0.1 && Math.abs(lz) <= d[2] / 2 + 0.1) return x;
+    if (Math.abs(lx) <= d[0] / 2 + 0.1 && Math.abs(lz) <= d[2] / 2 + 0.1) return ownerOf(s, x);
   }
   return null;
 }
@@ -287,6 +289,8 @@ function poseLines(s: AppState, wording: Wording): string[] {
 
 /** La forma come si chiama in Originale e Ref2VA: "the red cube", "the Evoque". */
 function solidName(o: SceneObject) {
+  const g = groupInfo(o);
+  if (g) return groupShape(g.color);
   return o.kind === 'importato' ? `the ${o.name}` : `the ${COLOR_EN[o.color ?? 'grigio']} ${KIND_EN[o.kind as Exclude<ObjectKind, 'importato'>]}`;
 }
 
@@ -367,7 +371,14 @@ function propLine(shape: string, o: SceneObject): string {
   const what = propIndef(o.label!);
   const size = sizeText(o);
   const intended = what.replace(/^(a|an|the) (.*)$/i, (_m, _a, rest: string) => `the intended ${rest}`);
-  return `${CAP(shape)} represents ${what} in the final scene${size ? ` (${size})` : ''}. Replace it with ${intended}, consistent with the scene's visual style; do not reproduce ${shape}.`;
+  // un gruppo: la sagoma è plurale ("the gray blocks represent … Replace them"), l'oggetto resta singolare
+  const many = !!groupInfo(o);
+  return `${CAP(shape)} ${many ? 'represent' : 'represents'} ${what} in the final scene${size ? ` (${size})` : ''}. Replace ${many ? 'them' : 'it'} with ${intended}, consistent with the scene's visual style; do not reproduce ${shape}.`;
+}
+
+/** Sagoma di un gruppo nel video guida: "the gray blocks", o "the simple 3D blocks" se i colori sono diversi. */
+function groupShape(color: ColorId | null) {
+  return color ? `the ${COLOR_EN[color]} blocks` : 'the simple 3D blocks';
 }
 
 /** Oggetti di scena visibili con lo stesso nome di o (due "car"): allora il nome si accompagna alla sagoma. */
@@ -775,6 +786,7 @@ function movementLines(s: AppState, wording: Wording): string[] {
 
 /** Versione originale, da usare direttamente nel modello video. */
 export function generatePrompt(s: AppState): string {
+  s = semanticState(s);
   const lines: string[] = [`Follow exactly the camera movement of the reference video; ${guideText(s)}.`];
   lines.push(...sceneLines(s));
   lines.push(`${s.aspect === '16:9' ? 'Horizontal 16:9' : 'Vertical 9:16'} framing, ${s.duration} seconds.`);
@@ -788,6 +800,7 @@ export function generatePrompt(s: AppState): string {
  * con i segnaposto del prompt strutturato.
  */
 export function generateRef2vaPrompt(s: AppState, tokens = DEFAULT_TOKENS): string {
+  s = semanticState(s);
   const video = tokens.video.trim() || DEFAULT_TOKENS.video;
   const w: Wording = { subject: tokens.subject.trim() || DEFAULT_TOKENS.subject, compact: true };
   const shot = [`Use only the camera movement from ${video}; ${guideText(s)}.`];
@@ -834,6 +847,8 @@ export function compilerFigures(s: AppState): SceneObject[] {
 
 /** Sagoma della figura nel video guida: "the red mannequin", "the white box", "the white Evoque blockout". */
 export function guideNameOf(s: AppState, o: SceneObject): string {
+  const g = groupInfo(o);
+  if (g) return groupShape(g.color);
   return isMannequin(o) ? `the ${COLOR_EN[o.color ?? 'grigio']} ${GUIDE_SHAPE[s.style.subject]}`
     : o.kind === 'importato' ? importedGuideName(o, s.style.sceneLook) : `the ${COLOR_EN[o.color ?? 'grigio']} ${GUIDE_KIND[o.kind as keyof typeof GUIDE_KIND]}`;
 }
@@ -958,6 +973,7 @@ function compilerContext(s: AppState) {
 }
 
 export function generateCompilerPrompt(s: AppState): string {
+  s = semanticState(s);
   const { aspect, shape, figures, many, allMann, noun, group, guideName, label, charName, short, lens, looks } = compilerContext(s);
   const figureMoves = figures.filter(objectMoves);
   const keys = s.keyframes.map(k => ({ ...k, camera: cameraAt(s, k.time) }));
@@ -1216,6 +1232,7 @@ export function dutchText(c: CameraState) {
  * qualsiasi e non diventa apertura o chiusura. `time` = tempo della scena del fotogramma (stillFrame).
  */
 export function generatePicturePrompt(s: AppState, kind: 'initial' | 'final' | 'frame', time: number): string {
+  s = semanticState(s);
   const { figures, many, allMann, noun, group, guideName, label, charName, short, lens, looks } = compilerContext(s);
   const lines: string[] = [];
   const what = kind === 'initial' ? 'the opening frame of the shot' : kind === 'final' ? 'the closing frame of the shot' : `the frame at ${time.toFixed(2)} s of the shot`;

@@ -68,15 +68,20 @@ export function selectGroupOf(id: string) {
   if (o?.groupId) setState({ selectedId: o.groupId, selectedIds: [] });
 }
 
-/** Raggruppa gli oggetti selezionati (almeno due). I gruppi già esistenti fra loro si fondono nel nuovo. */
+/**
+ * Raggruppa gli oggetti selezionati (almeno due). Se fra loro c'è già un gruppo, accoglie gli altri e
+ * tiene il suo ID e il suo nome (prima uno con un nome dato dall'utente): il «sofa» con un cuscino in
+ * più resta il «sofa», con lo stesso ID nell'esportazione. Gli altri gruppi coinvolti si fondono in lui.
+ */
 export function groupSelection(): string | null {
   const s = store.getState();
   const ids = selectionIds(s);
   if (ids.length < 2) return null;
-  const n = s.groups.length + 1;
-  const g: ObjectGroup = { id: `grp-${crypto.randomUUID().slice(0, 8)}`, name: `Gruppo ${n}` };
+  const involved = s.groups.filter(g => s.objects.some(o => ids.includes(o.id) && o.groupId === g.id));
+  const keep = involved.find(g => !g.auto) ?? involved[0];
+  const g: ObjectGroup = keep ?? { id: `grp-${crypto.randomUUID().slice(0, 8)}`, name: `Gruppo ${s.groups.length + 1}`, auto: true };
   const marked = s.objects.map(o => (ids.includes(o.id) ? { ...o, groupId: g.id } : o));
-  const { objects, groups } = dissolveSmallGroups(marked, [...s.groups, g]);
+  const { objects, groups } = dissolveSmallGroups(marked, keep ? s.groups : [...s.groups, g]);
   setState({ objects, groups, selectedId: g.id, selectedIds: [] });
   return g.id;
 }
@@ -101,7 +106,7 @@ export function leaveGroup(id: string) {
 }
 
 export function renameGroup(gid: string, name: string) {
-  setState(s => ({ groups: s.groups.map(g => (g.id === gid ? { ...g, name } : g)) }));
+  setState(s => ({ groups: s.groups.map(g => (g.id === gid ? { id: g.id, name } : g)) }));
 }
 
 /** Cambia insieme alcune proprietà di tutti i membri (colore, visibilità, ombra). */
@@ -147,6 +152,9 @@ function extentX(s: AppState, o: SceneObject): [number, number] {
  * spostate lungo X di quanto è larga la selezione, così non si sovrappongono (un secondo cuscino nasce
  * di fianco al primo). Un gruppo diventa un gruppo nuovo; le animazioni si copiano spostate allo stesso
  * modo. Gli oggetti importati da Blender non si duplicano (vengono dal file).
+ * Le copie sono solo geometria: nascono **senza il nome dato** dall'utente (e un gruppo copiato con un
+ * nome automatico), così non entrano nei testi e non creano nomi doppi. Se una copia deve comparire
+ * nel prompt, le si dà un nome suo.
  */
 export function duplicateSelection(): string[] {
   const s = store.getState();
@@ -179,8 +187,7 @@ export function duplicateSelection(): string[] {
     if (o.groupId && !groupId) {
       let g = groupMap.get(o.groupId);
       if (!g) {
-        const name = s.groups.find(x => x.id === o.groupId)?.name ?? 'Gruppo';
-        g = { id: `grp-${crypto.randomUUID().slice(0, 8)}`, name };
+        g = { id: `grp-${crypto.randomUUID().slice(0, 8)}`, name: `Gruppo ${s.groups.length + groupMap.size + 1}`, auto: true };
         groupMap.set(o.groupId, g);
       }
       groupId = g.id;
@@ -192,6 +199,7 @@ export function duplicateSelection(): string[] {
       id: `${o.kind}-${crypto.randomUUID().slice(0, 8)}`,
       name: o.kind in OBJECT_NAMES ? `${OBJECT_NAMES[o.kind as keyof typeof OBJECT_NAMES]} ${count[o.kind]}` : o.name,
       pos: shift(p.pos),
+      label: undefined,
       groupId,
       keys: o.keys?.map(k => ({ ...k, id: crypto.randomUUID(), pos: shift(k.pos) })),
     };

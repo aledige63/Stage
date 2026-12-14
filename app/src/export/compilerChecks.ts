@@ -1,3 +1,4 @@
+import { groupInfo, semanticState } from './semantic';
 import type { AppState } from '../store';
 import type { TKey } from '../i18n';
 import { compilerFigures, guideLabelOf, guideNameOf, isNamedProp, roleOf, supportOf } from './prompt';
@@ -22,6 +23,7 @@ export const CUT_MIN_SECONDS = 4;
 const norm = (x: string) => x.trim().toLowerCase();
 
 export function compilerChecks(s: AppState): CompilerIssue[] {
+  s = semanticState(s);
   const issues: CompilerIssue[] = [];
   const figures = compilerFigures(s);
   const labels = figures.map(o => ({ o, label: guideLabelOf(s, o) }));
@@ -57,6 +59,9 @@ export function compilerChecks(s: AppState): CompilerIssue[] {
   if (unnamed.length) issues.push({ level: 'warning', key: 'check.unnamedProps', params: { n: unnamed.length, names: unnamed.map(o => o.name).join(', ') } });
   // oggetti di scena che si muovono: nel contratto v1 il Compiler trasferisce solo camera e figure associate
   const props = s.objects.filter(o => !o.hidden && isNamedProp(o));
+  // gruppo con nome con un pezzo che si muove: il gruppo si descrive com'è all'inizio
+  const movingGroups = props.filter(o => groupInfo(o)?.parts.some(objectMoves));
+  if (movingGroups.length) issues.push({ level: 'warning', key: 'check.groupMoves', params: { names: movingGroups.map(o => o.label!.trim()).join(', ') } });
   const movingProps = props.filter(objectMoves);
   if (movingProps.length) issues.push({ level: 'warning', key: 'check.propMoves', params: { names: movingProps.map(o => o.label!.trim()).join(', ') } });
   // due oggetti di scena con lo stesso nome: nel testo si distinguono solo per la sagoma

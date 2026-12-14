@@ -1,5 +1,7 @@
+import { groupInfo, quatXYZW, semanticState } from './semantic';
 import { type AppState, type SceneObject } from '../store';
 import { t, type TKey } from '../i18n';
+import { objectAt } from '../engine/subjectMotion';
 import { cameraMotion, exportFrames, figureState, firstEntry } from './compilerData';
 import { compilerFigures, guideLabelOf, guideNameOf, isNamedProp, uprightSize } from './prompt';
 
@@ -47,6 +49,7 @@ export const videoRole = (s: AppState) => (compilerFigures(s).length ? 'camera_a
 
 /** Descrizioni brevi su una riga dei media, per attivarli nel Compiler. */
 export function mediaDescriptions(s: AppState) {
+  s = semanticState(s);
   const figures = compilerFigures(s);
   const who = figures.map(o => guideLabelOf(s, o));
   const list = who.length ? who.join(', ') : '';
@@ -79,29 +82,64 @@ function figureEntry(s: AppState, o: SceneObject) {
 }
 
 /** Oggetti di scena (ruolo "Oggetto di scena" con un nome): solo tracciabilità, nessuna istruzione. */
+// misure arrotondate al micrometro: niente 0.7999999999999999 nel file
+const sizeOf = (d: [number, number, number]) => ({
+  length: r6(d[0]),
+  width: r6(d[1]),
+  height: r6(d[2]),
+  reference: 'object_bounds_with_scale',
+  measured_at_scene_time_s: 0,
+});
+
+/** Forme di Stage con il loro nome inglese nel manifest. */
+const SHAPE_EN: Record<SceneObject['kind'], string> = {
+  manichino: 'mannequin', cubo: 'box', sfera: 'sphere', cilindro: 'cylinder', pannello: 'panel', importato: 'imported_mesh',
+};
+
 function sceneObjects(s: AppState) {
   return s.objects.filter(o => !o.hidden && isNamedProp(o)).map(o => {
     // misure come appaiono nella scena: un pannello disteso è basso, non alto
     const d = uprightSize(o);
+    const g = groupInfo(o);
     return {
       id: o.id,
       name: o.label?.trim() || o.name,
       role: 'scene_object',
       guide_shape: guideNameOf(s, o),
-      ...(d ? {
-        size_m: {
-          length: d[0],
-          width: d[1],
-          height: d[2],
-          reference: 'object_bounds_with_scale',
-          measured_at_scene_time_s: 0,
-        },
+      // un gruppo con nome: un solo oggetto (count 1 = un divano), sagoma plurale, i pezzi in `parts`
+      ...(g ? { object_type: 'group', guide_shape_number: 'plural', count: 1 } : {}),
+      ...(d ? { size_m: sizeOf(d) } : {}),
+      ...(g ? {
+        parts: g.parts.map(x => {
+          const pd = uprightSize(x);
+          const p0 = objectAt(x, 0);
+          return {
+            id: x.id,
+            name: x.label?.trim() || x.name,
+            shape: SHAPE_EN[x.kind],
+            ...(pd ? { size_m: sizeOf(pd) } : {}),
+            position_m: p0.pos.map(r6),
+            rotation_xyzw: quatXYZW(p0.rot).map(r6),
+          };
+        }),
       } : {}),
     };
   });
 }
 
+/** Convenzioni degli oggetti composti (estensione stage.object_structure, versione 1). */
+const OBJECT_STRUCTURE = {
+  version: 1,
+  object_types: ['group'],
+  size_rule: 'height is the object side closest to the world vertical after rotation; length and width are the other two sides, larger first. For a group: the union of its parts in the frame of its largest part, then the same rule. Not the world axis-aligned bounds.',
+  transform: { space: 'stage_world', units: 'm', up_axis: '+Y', handedness: 'right', position: 'center of the part bounds', rotation: 'quaternion x,y,z,w' },
+  scene_time_s: 0,
+  nested_groups: 'not_supported',
+  unnamed_groups: 'not_exported',
+};
+
 export function buildManifest(s: AppState, assets: PackageAsset[], meta: ManifestMeta) {
+  s = semanticState(s);
   const f = exportFrames(s);
   const has = (id: AssetId) => assets.some(a => a.id === id);
   const figures = compilerFigures(s);
@@ -149,6 +187,7 @@ export function buildManifest(s: AppState, assets: PackageAsset[], meta: Manifes
     figures: figures.map(o => figureEntry(s, o)),
     extensions: {
       ...(props.length ? { 'stage.scene_objects': props } : {}),
+      ...(props.some(p => 'parts' in p) ? { 'stage.object_structure': OBJECT_STRUCTURE } : {}),
       ...(meta.sceneDescription && has('scene-description') ? {
         'stage.scene_description': {
           version: 1,

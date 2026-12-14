@@ -125,10 +125,13 @@ il lato opposto, per allungare un blocco fino a una parete o a un divano. Le omb
 **Clic destro** (senza trascinare) su un oggetto apre un menu con tutte queste funzioni; sul pavimento
 vuoto aggiunge un oggetto in quel punto.
 **Duplica** con **Ctrl+D**: la copia nasce accanto all'originale (un secondo cuscino di fianco al primo);
-un gruppo intero si copia come gruppo nuovo, un pezzo copiato da dentro il suo gruppo ci resta.
+un gruppo intero si copia come gruppo nuovo, un pezzo copiato da dentro il suo gruppo ci resta. Le copie non
+tengono il nome dato, quindi restano fuori dai prompt finché non dai loro un nome (comodo per pareti e blocchi ripetuti).
 **Gruppi**: Shift+clic su più oggetti (in vista regia o nell'elenco) per muoverli insieme, **Ctrl+G** per
 raggrupparli (per esempio un divano fatto di blocchi). Un clic su un membro seleziona tutto il gruppo, un
-doppio clic il pezzo da solo; **Ctrl+Shift+G** separa.
+doppio clic il pezzo da solo; **Ctrl+Shift+G** separa. **Un gruppo con un nome dato da te** («sofa») è un
+solo oggetto nei prompt e nel pacchetto: «The gray blocks represent a sofa …», con le misure di tutta la
+forma; i pezzi vanno nel manifest come `parts`. I gruppi con nome automatico («Gruppo 3») restano fuori dai testi.
 **Estrudi una faccia** di un cubo o di un pannello: mouse sulla faccia e **E** (o i pulsanti nel pannello
 dell'oggetto) aggiunge un blocco attaccato a quella faccia, pronto da tirare da un lato, per fare forme a L,
 gradini o un divano ad angolo. Il pezzo entra nel gruppo del blocco, così il divano resta un oggetto unico;

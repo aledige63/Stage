@@ -21,8 +21,9 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 - **Duplicate** (**Ctrl+D**, or the button in the object, group and selection panels): the copy is placed
   next to the original, shifted along X by the width of the selection, so a second cushion lands beside
   the first. A whole group becomes a new group with the same name; a piece copied from inside its group
-  stays in that group (the second armrest belongs to the sofa). Animations are copied too. Objects
-  imported from Blender are not duplicated.
+  stays in that group (the second armrest belongs to the sofa). Animations are copied too. Copies are
+  geometry only: they do not keep the name you gave (a copied group gets an automatic name), so they
+  stay out of the prompts until you name them. Objects imported from Blender are not duplicated.
 - **Groups of objects**: **Shift+click** (in the director view or in the scene list) selects several
   objects, which then move and rotate together; **Ctrl+G** groups them. A click on a member selects the
   whole group, a double-click (or a click in the list) selects that piece alone; **Ctrl+Shift+G**
@@ -34,6 +35,14 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   camera and object tracks. Dragging one moves the whole group by the same time (frame by frame, stopping
   at the ends of the timeline); **Delete** removes them all in one undo step; a plain click goes back to a
   single keyframe.
+
+- **Named groups in the prompts and in the package**: a group with a name you gave ("sofa") is one
+  scene object with the size of the whole shape ("The gray blocks represent a sofa … Replace them …";
+  "the simple 3D blocks" when the pieces have different colors). A character sitting on one of its
+  pieces sits "on the sofa". The manifest lists the pieces in `parts` (size, position, rotation as a
+  quaternion) and declares the conventions in `stage.object_structure`. Groups with an automatic name
+  stay out of the texts; regrouping keeps the existing group's name and ID. A warning appears when a
+  piece of a named group moves.
 
 ### Fixed
 - **Sizes of rotated objects** in the scene description and in the package manifest: the height is now

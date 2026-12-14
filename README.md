@@ -122,10 +122,13 @@ object (**Casts a shadow**) or for all of them (**Object shadows** in the guide-
 **Right-click** (without dragging) on an object opens a menu with all these functions; on empty floor
 it adds an object at that point.
 **Duplicate** with **Ctrl+D**: the copy lands next to the original (a second cushion beside the first);
-a whole group is copied as a new group, a piece copied from inside its group stays in it.
+a whole group is copied as a new group, a piece copied from inside its group stays in it. Copies do not
+keep the name you gave, so they stay out of the prompts until you name them (handy for walls and repeated blocks).
 **Groups**: Shift+click several objects (in the director view or in the list) to move them together,
 **Ctrl+G** to group them (a sofa made of blocks, for example). A click on a member selects the whole
-group, a double-click the piece alone; **Ctrl+Shift+G** ungroups.
+group, a double-click the piece alone; **Ctrl+Shift+G** ungroups. **A group you name** ("sofa") is one
+object in the prompts and in the package: "The gray blocks represent a sofa …", with the size of the whole
+shape; its pieces go in the manifest as `parts`. Groups with an automatic name ("Group 3") stay out of the texts.
 **Extrude a face** of a cube or panel: mouse on the face and **E** (or the buttons in the object panel)
 adds a block against that face, ready to pull from one side, to build L shapes, steps or a corner sofa.
 The piece joins the block's group, so the sofa stays one object; **Shift+E** makes a separate piece (a

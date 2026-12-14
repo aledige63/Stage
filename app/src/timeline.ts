@@ -546,9 +546,10 @@ export function extrudeObject(id: string, face: BoxFace, detached = false) {
   if (!detached) {
     let gid = o.groupId;
     if (!gid) {
-      // nuovo gruppo: prende il nome del blocco di partenza, se ne ha uno
       gid = `grp-${crypto.randomUUID().slice(0, 8)}`;
-      groups = [...groups, { id: gid, name: o.label?.trim() || `Gruppo ${groups.length + 1}` }];
+      // nuovo gruppo: prende il nome del blocco di partenza (un nome dato dall'utente), se ne ha uno
+      const given = o.label?.trim();
+      groups = [...groups, given ? { id: gid, name: given } : { id: gid, name: `Gruppo ${groups.length + 1}`, auto: true }];
     }
     objects = objects.map(x => (x.id === o.id || x.id === obj.id ? { ...x, groupId: gid } : x));
   }

@@ -1,3 +1,4 @@
+import { semanticState } from './semantic';
 import * as THREE from 'three';
 import { isMannequin, subjectObject, type AppState, type SceneObject } from '../store';
 import { describePose, postureOf, type Posture } from '../engine/poseText';
@@ -89,6 +90,7 @@ function movingAt(o: SceneObject, t: number) {
 interface Sentence { section: Section; t: number; order: number; text: string }
 
 export function generateSceneDescription(s: AppState): SceneDescription {
+  s = semanticState(s);
   const aspect = s.aspect === '16:9' ? 16 / 9 : 9 / 16;
   const figures = compilerFigures(s);
   const props = s.objects.filter(o => !o.hidden && isNamedProp(o));
@@ -371,6 +373,7 @@ function toParts(sentences: Sentence[], props: SceneObject[]): DescriptionPart[]
  * (o la loro etichetta), gli oggetti di scena con il loro testo. Facoltativo: escludere una sezione.
  */
 export function composeDescription(s: AppState, d: SceneDescription, exclude: Section[] = []): string {
+  s = semanticState(s);
   const name = (id: string) => {
     const o = s.objects.find(x => x.id === id);
     return o ? givenNameOf(o) || guideLabelOf(s, o) : id;

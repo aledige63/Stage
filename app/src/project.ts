@@ -140,7 +140,8 @@ export function migrateObjects(d: SavedState & Legacy): SceneObject[] {
 /** Gruppi letti da un file: solo voci valide, e solo quelli con almeno due membri. */
 function cleanGroups(objects: SceneObject[], raw: unknown): { objects: SceneObject[]; groups: ObjectGroup[] } {
   const groups = (Array.isArray(raw) ? raw : [])
-    .filter((g): g is ObjectGroup => !!g && typeof g.id === 'string' && isGroupSel(g.id) && typeof g.name === 'string');
+    .filter((g): g is ObjectGroup => !!g && typeof g.id === 'string' && isGroupSel(g.id) && typeof g.name === 'string')
+    .map(g => (g.auto === true ? { id: g.id, name: g.name, auto: true as const } : { id: g.id, name: g.name }));
   return dissolveSmallGroups(objects.map(o => (typeof o.groupId === 'string' ? o : { ...o, groupId: undefined })), groups);
 }
 
