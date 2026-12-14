@@ -1,3 +1,4 @@
+import type { LightDirection } from './engine/photoMatch';
 import { cleanPose } from './engine/pose';
 import { dissolveSmallGroups, isGroupSel, type ObjectGroup, DEFAULT_CAMERA, DEFAULT_PHOTO_ALIGN, INITIAL_STATE, type PhotoAlign, DEFAULT_LOCK, DEFAULT_STYLE, MANNEQUIN_ID, setState, store, type AppState, type ColorId, type ObjectKey, type SceneObject, type Vec3 } from './store';
 import { pickSaveTarget, sanitizeFileName } from './export/files';
@@ -55,6 +56,17 @@ function isPhotoAlign(a: unknown): boolean {
 
 const validLight = (l: unknown) => l === undefined
   || (typeof l === 'object' && l !== null && Number.isFinite((l as { azimuth: number }).azimuth) && Number.isFinite((l as { elevation: number }).elevation));
+
+const validPoint = (p: unknown) => Array.isArray(p) && p.length === 2 && p.every(x => Number.isFinite(x));
+
+/** Luce letta da un file: l'origine «foto» vale solo con i tre punti dell'ombra, altrimenti è «a mano». */
+function cleanLight(l: LightDirection | undefined): LightDirection | undefined {
+  if (!l || !validLight(l)) return undefined;
+  const fromPhoto = l.source === 'photo_shadow' && Array.isArray(l.shadow) && l.shadow.length === 3 && l.shadow.every(validPoint);
+  return fromPhoto
+    ? { azimuth: l.azimuth, elevation: l.elevation, source: 'photo_shadow', ...(typeof l.photoId === 'string' ? { photoId: l.photoId } : {}), shadow: l.shadow }
+    : { azimuth: l.azimuth, elevation: l.elevation, source: 'manual' };
+}
 
 /** Allineamento letto da un file: i campi mancanti (versioni precedenti) prendono i valori di partenza. */
 function cleanAlign(a: PhotoAlign): PhotoAlign {
@@ -170,7 +182,7 @@ function applyData(raw: SavedState) {
     handheld: d.handheld ?? store.getState().handheld,
     // progetti salvati prima dell'opzione "soggetto": manichino
     // una luce non valida torna quella di sempre
-    style: validLight(style.light) ? style : { ...style, light: undefined },
+    style: { ...style, light: cleanLight(style.light) },
     camera: d.camera ?? d.keyframes[0]?.camera ?? DEFAULT_CAMERA,
     time: 0,
     playing: false,

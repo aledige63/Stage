@@ -134,7 +134,7 @@ adds a block against that face, ready to pull from one side, to build L shapes, 
 The piece joins the block's group, so the sofa stays one object; **Shift+E** makes a separate piece (a
 second cushion, for example). On a selected block the face under the mouse lights up.
 **Choose the light direction** (same place) moves the sun: azimuth and height, shown as a yellow sphere
-in the director view.
+in the director view. A light you set goes into the Compiler package as data only, never into the prompts.
 
 ### 2. Build the move
 Move the playhead, position the camera and press **Enter** (or **◆ Keyframe**). Repeat for every pose.

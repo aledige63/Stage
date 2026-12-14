@@ -63,6 +63,9 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   from (azimuth and height), with the shadows updating live; the sun shows as a yellow sphere in the
   director view. With an environment photo, **Get the light from a shadow** takes three points (the base
   of an upright object, its top, the tip of its shadow) and turns Stage's light to match the photo.
+  When you set the light, the package manifest carries it as `stage.light` (azimuth, elevation, a unit
+  vector toward the light, and whether it was set by hand or from the photo shadow, with the three
+  points). The default light is never exported, and the prompts never mention the light.
 - **Shadows can be turned off**: per object (**Casts a shadow**) or for the whole scene (**Object
   shadows** in the guide-video style), in the preview and in the guide video.
 - **Environment photo with camera matching**: load a photo of the real place (Environment photo

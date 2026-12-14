@@ -775,7 +775,7 @@ function StyleSection() {
         {t('style.shadows')}
       </label>
       <label className="check">
-        <input type="checkbox" checked={!!style.light} onChange={e => setStyle({ light: e.target.checked ? DEFAULT_LIGHT : undefined })} />
+        <input type="checkbox" checked={!!style.light} onChange={e => setStyle({ light: e.target.checked ? { ...DEFAULT_LIGHT, source: 'manual' } : undefined })} />
         {t('light.custom')}
       </label>
       {style.light && (
@@ -783,12 +783,12 @@ function StyleSection() {
           <label className="field">
             <span>{t('light.azimuth')} <output>{style.light.azimuth.toFixed(0)}°</output></span>
             <input type="range" min={0} max={360} step={1} value={style.light.azimuth}
-              onChange={e => setStyle({ light: { ...style.light!, azimuth: Number(e.target.value) } })} />
+              onChange={e => setStyle({ light: { azimuth: Number(e.target.value), elevation: style.light!.elevation, source: 'manual' } })} />
           </label>
           <label className="field">
             <span>{t('light.elevation')} <output>{style.light.elevation.toFixed(0)}°</output></span>
             <input type="range" min={5} max={90} step={1} value={style.light.elevation}
-              onChange={e => setStyle({ light: { ...style.light!, elevation: Number(e.target.value) } })} />
+              onChange={e => setStyle({ light: { azimuth: style.light!.azimuth, elevation: Number(e.target.value), source: 'manual' } })} />
           </label>
           <p className="note">{t('light.note')}</p>
         </>

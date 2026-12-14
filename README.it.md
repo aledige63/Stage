@@ -138,7 +138,7 @@ gradini o un divano ad angolo. Il pezzo entra nel gruppo del blocco, così il di
 **Shift+E** crea invece un pezzo a sé (per esempio un secondo cuscino). Sul blocco selezionato la faccia
 sotto il mouse si illumina.
 **Direzione della luce a scelta** (stesso punto) sposta il sole: azimut e altezza, visibile come sfera gialla
-in vista regia.
+in vista regia. La luce che imposti va nel pacchetto per il Compiler solo come dato, mai nei prompt.
 
 ### 2. Costruisci il movimento
 Sposta la testina, posiziona la camera e premi **Invio** (o **◆ Keyframe**). Ripeti per ogni posa.

@@ -269,6 +269,14 @@ export interface LightDirection {
   azimuth: number;
   /** gradi sopra l'orizzonte */
   elevation: number;
+  /**
+   * Da dove viene la direzione attuale: impostata a mano ('manual') o ricavata da un'ombra nella foto
+   * ('photo_shadow'). Una modifica a mano dopo la foto la riporta a 'manual'. Assente = 'manual'.
+   */
+  source?: 'manual' | 'photo_shadow';
+  /** solo per 'photo_shadow': id della foto e i tre punti usati (base, cima, punta dell'ombra) */
+  photoId?: string;
+  shadow?: [PhotoPoint, PhotoPoint, PhotoPoint];
 }
 
 export type LightMatchResult = { ok: true; light: LightDirection; height: number } | { ok: false; error: 'baseAboveHorizon' | 'tipAboveHorizon' | 'topBelowBase' | 'noLight' };

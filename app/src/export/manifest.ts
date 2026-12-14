@@ -1,4 +1,5 @@
 import { groupInfo, quatXYZW, semanticState } from './semantic';
+import { lightVector } from '../engine/photoMatch';
 import { type AppState, type SceneObject } from '../store';
 import { t, type TKey } from '../i18n';
 import { objectAt, objectMoves } from '../engine/subjectMotion';
@@ -129,6 +130,45 @@ function sceneObjects(s: AppState) {
   });
 }
 
+/**
+ * Direzione della luce (estensione stage.light, versione 1): solo se l'utente l'ha impostata (a mano o
+ * dall'ombra nella foto), mai il default della vista. Convenzione concordata con il Compiler, che è già
+ * quella di Stage: azimut 0° verso +Z, 90° verso +X; elevazione dal piano XZ verso +Y; il vettore va
+ * dalla scena verso la sorgente. Nessuna frase nei testi.
+ */
+function lightEntry(s: AppState) {
+  const l = s.style.light;
+  if (!l || !Number.isFinite(l.azimuth) || !Number.isFinite(l.elevation)) return null;
+  const azimuth = ((l.azimuth % 360) + 360) % 360;
+  const elevation = Math.max(-90, Math.min(90, l.elevation));
+  const dir = lightVector({ azimuth, elevation });
+  const source = l.source === 'photo_shadow' && l.shadow ? 'photo_shadow' : 'manual';
+  return {
+    version: 1,
+    azimuth_deg: r6(azimuth),
+    elevation_deg: r6(elevation),
+    direction_to_light_world: dir.map(r6),
+    source,
+    convention: {
+      reference: 'stage_world',
+      handedness: 'right',
+      up_axis: '+Y',
+      azimuth: '0 deg toward +Z, 90 deg toward +X, 180 deg toward -Z, 270 deg toward -X; range [0, 360)',
+      elevation: '0 deg on the XZ plane, positive toward +Y; range [-90, 90]',
+      vector: 'from the scene toward the light source (not the direction the rays travel)',
+      kind: 'directional (sun-like); no position, color or intensity',
+    },
+    ...(source === 'photo_shadow' ? {
+      photo_shadow: {
+        ...(l.photoId ? { photo_id: l.photoId } : {}),
+        points_uv: { object_base: l.shadow![0], object_top: l.shadow![1], shadow_tip: l.shadow![2] },
+        uv_origin: 'top_left',
+        uv_range: '0..1 of the photo width and height',
+      },
+    } : {}),
+  };
+}
+
 /** Convenzioni degli oggetti composti (estensione stage.object_structure, versione 1). */
 const OBJECT_STRUCTURE = {
   version: 1,
@@ -169,6 +209,7 @@ export function buildManifest(s: AppState, assets: PackageAsset[], meta: Manifes
     });
   }
   const props = sceneObjects(s);
+  const light = lightEntry(s);
   const texts = Object.fromEntries(assets.filter(a => a.kind === 'text').map(a => [a.id, a.id === 'video-text' && meta.videoTextEdited ? 'edited_by_user' : 'generated']));
   return {
     format: 'stage-compiler-package',
@@ -191,6 +232,7 @@ export function buildManifest(s: AppState, assets: PackageAsset[], meta: Manifes
     extensions: {
       ...(props.length ? { 'stage.scene_objects': props } : {}),
       ...(props.some(p => 'parts' in p) ? { 'stage.object_structure': OBJECT_STRUCTURE } : {}),
+      ...(light ? { 'stage.light': light } : {}),
       ...(meta.sceneDescription && has('scene-description') ? {
         'stage.scene_description': {
           version: 1,

@@ -83,3 +83,32 @@ describe('gruppi nell\'esportazione', () => {
     expect((m.extensions['stage.scene_objects'] as Record<string, unknown>[])[0].parts_move_during_shot).toBe(true);
   });
 });
+
+describe('luce nel manifest', () => {
+  type L = { azimuth_deg: number; elevation_deg: number; direction_to_light_world: number[]; source: string; photo_shadow?: { points_uv: Record<string, number[]>; photo_id?: string } };
+  const lightOf = () => (buildManifest(store.getState(), [], meta) as { extensions: Record<string, unknown> }).extensions['stage.light'] as L | undefined;
+
+  it('assente se la luce non è stata impostata (il default della vista non conta)', () => {
+    expect(lightOf()).toBeUndefined();
+  });
+
+  it('a mano: angoli normalizzati e vettore verso la luce coerente', () => {
+    setState({ style: { ...DEFAULT_STYLE, light: { azimuth: 450, elevation: 30, source: 'manual' } } });
+    const l = lightOf()!;
+    expect(l.source).toBe('manual');
+    expect(l.azimuth_deg).toBe(90);
+    // azimut 90° = verso +X, elevazione 30°
+    expect(l.direction_to_light_world[0]).toBeCloseTo(Math.cos(Math.PI / 6), 6);
+    expect(l.direction_to_light_world[1]).toBeCloseTo(0.5, 6);
+    expect(l.direction_to_light_world[2]).toBeCloseTo(0, 6);
+    expect(l.photo_shadow).toBeUndefined();
+  });
+
+  it('dall\'ombra nella foto: origine e punti; nessuna frase nei testi', () => {
+    setState({ style: { ...DEFAULT_STYLE, light: { azimuth: 250, elevation: 35, source: 'photo_shadow', photoId: 'ph-1', shadow: [[0.4, 0.8], [0.4, 0.5], [0.6, 0.85]] } } });
+    const l = lightOf()!;
+    expect(l.source).toBe('photo_shadow');
+    expect(l.photo_shadow).toMatchObject({ photo_id: 'ph-1', points_uv: { object_base: [0.4, 0.8], object_top: [0.4, 0.5], shadow_tip: [0.6, 0.85] } });
+    expect(generateCompilerPrompt(store.getState())).not.toMatch(/\blight\b|\bsun\b/i);
+  });
+});

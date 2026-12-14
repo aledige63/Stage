@@ -142,7 +142,16 @@ export function PhotoOverlay() {
     applyMatch();
     if (lightTool) {
       const l = lightMatchOf(store.getState());
-      if (l?.ok) setStyle({ light: { azimuth: Math.round(l.light.azimuth * 10) / 10, elevation: Math.round(l.light.elevation * 10) / 10 } });
+      const s = store.getState();
+      if (l?.ok && s.photo?.align.shadow) {
+        setStyle({ light: {
+          azimuth: Math.round(l.light.azimuth * 10) / 10,
+          elevation: Math.round(l.light.elevation * 10) / 10,
+          source: 'photo_shadow',
+          photoId: s.photo.id,
+          shadow: s.photo.align.shadow,
+        } });
+      }
     }
   }, [editing, lightTool, photo?.align, photo?.width, aspect]);
 
