@@ -582,6 +582,16 @@ function SceneSection() {
   const subjectId = useApp(s => s.subjectId);
   const selected = objects.find(o => o.id === selectedId);
   const t = useT();
+  // gruppi aperti nell'elenco (di base chiusi: si vede solo la riga del gruppo). Un gruppo si apre da solo
+  // quando è selezionato uno dei suoi pezzi (doppio clic nella vista regia), così il pezzo si vede.
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const isOpen = (gid: string) => open.has(gid) || selected?.groupId === gid;
+  const toggle = (gid: string) => setOpen(prev => {
+    const next = new Set(prev);
+    if (next.has(gid)) next.delete(gid);
+    else next.add(gid);
+    return next;
+  });
 
   return (
     <Section id="scene" title={t('scene.title')}>
@@ -595,7 +605,7 @@ function SceneSection() {
             <span className="obj-name">{id === CAMERA_SEL ? '🎥 ' + t('camsel.camera') : '◇ ' + t('camsel.targetRow')}</span>
           </li>
         ))}
-        {sceneRows(objects, groups).map(row => {
+        {sceneRows(objects, groups).filter(row => !row.obj?.groupId || isOpen(row.obj.groupId)).map(row => {
           if (row.group) {
             const g = row.group;
             const members = objects.filter(o => o.groupId === g.id);
@@ -604,7 +614,12 @@ function SceneSection() {
               <li key={g.id} className={g.id === selectedId ? 'on group-row' : 'group-row'}
                 onContextMenu={e => { e.preventDefault(); setState({ selectedId: g.id, selectedIds: [] }); openSceneMenu(e.clientX, e.clientY, members[0]?.id); }}
                 onClick={e => (e.shiftKey ? clickObject(members[0]?.id ?? null, true) : setState({ selectedId: g.id === selectedId ? null : g.id, selectedIds: [] }))}>
-                <span className={hidden ? 'obj-name off' : 'obj-name'}>▾ {g.name} <small>({members.length})</small></span>
+                <button className="group-twist" aria-expanded={isOpen(g.id)} title={t(isOpen(g.id) ? 'group.collapse' : 'group.expand')}
+                  aria-label={t(isOpen(g.id) ? 'group.collapse' : 'group.expand')}
+                  onClick={e => { e.stopPropagation(); toggle(g.id); }}>
+                  {isOpen(g.id) ? '▾' : '▸'}
+                </button>
+                <span className={hidden ? 'obj-name off' : 'obj-name'}>{g.name} <small>({members.length})</small></span>
                 <button className="obj-eye" title={t(hidden ? 'obj.show' : 'obj.hide')} aria-label={t(hidden ? 'obj.show' : 'obj.hide')}
                   onClick={e => { e.stopPropagation(); updateMembers(g.id, { hidden: hidden ? undefined : true }); }}>
                   {hidden ? '○' : '●'}

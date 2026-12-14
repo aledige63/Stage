@@ -12,6 +12,8 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   camera and target; pressing or releasing Shift mid-drag does not make the object jump.
 - **Scale from one side**: with this option (shown in Scale mode) dragging a scale handle stretches the
   object from the side you grab while the opposite side stays in place, also on rotated objects.
+- **Collapsible groups in the scene list**: a group shows as one row, closed by default; the arrow
+  shows its pieces, and it opens by itself when one of its pieces is selected.
 - **Right-click menu** in the director view and in the scene list (a still right-click; dragging with
   the right button still pans): move / rotate / scale, extrude the clicked face (attached or separate),
   duplicate, group / ungroup, leave the group, hide, cast shadow, delete. On empty floor it adds an

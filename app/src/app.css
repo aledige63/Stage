@@ -454,4 +454,5 @@ fieldset.plain:disabled { opacity: .45; }
 .objects li.group-row .obj-name { font-weight: 600; }
 .objects li.group-row small { opacity: 0.6; font-weight: 400; }
 .objects li.member { padding-left: 22px; }
+.objects .group-twist { background: none; border: 0; padding: 0 4px 0 0; color: inherit; cursor: pointer; font-size: 11px; width: 16px; flex: none; }
 .member-of { margin-bottom: 8px; }
