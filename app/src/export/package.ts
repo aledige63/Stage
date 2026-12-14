@@ -2,12 +2,14 @@ import { store, type AppState } from '../store';
 import { SAVED_KEYS, projectFileOf } from '../project';
 
 /**
- * Il progetto allegato al pacchetto. La foto dell'ambiente resta fuori (restano nome, misure e
- * allineamento): portarla nel pacchetto va prima concordato con il Compiler.
+ * Il progetto allegato al pacchetto. La foto dell'ambiente e la scena importata da Blender restano
+ * fuori, con i nomi dei loro file (accordo con il Compiler): restano ID, misure, allineamento e
+ * posizione della scena. Gli oggetti della scena importata restano nel progetto.
  */
 export function packageProjectFile(snap: Parameters<typeof projectFileOf>[0]) {
   const file = projectFileOf(snap);
-  if (file.data.photo) file.data = { ...file.data, photo: { ...file.data.photo, data: '' } };
+  if (file.data.photo) file.data = { ...file.data, photo: { ...file.data.photo, data: '', fileName: '' } };
+  if (file.data.blenderScene) file.data = { ...file.data, blenderScene: { ...file.data.blenderScene, glb: '', fileName: '' } };
   return file;
 }
 import { t } from '../i18n';

@@ -44,6 +44,8 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   stay out of the texts; regrouping keeps the existing group's name and ID. When a piece of a named
   group moves, a warning appears before exporting, and the package says so too: a `group_part_moves`
   limitation in the scene description and `parts_move_during_shot: true` on the group in the manifest.
+  The warning comes from every key of the piece, so a piece that moves and returns to where it
+  started is flagged too; its text says the size refers to the opening, without calling it still.
 
 ### Fixed
 - **Sizes of rotated objects** in the scene description and in the package manifest: the height is now
@@ -51,6 +53,10 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   15 m tall; now it is about 15.1 m long, 11.2 m wide and 0.05 m tall.
 
 ### Changed
+- **Package project without imported files or their names**: the project inside the Compiler package
+  keeps the environment photo's ID and alignment but no longer its file name (the image was already
+  left out), and no longer carries the scene imported from Blender or its file name: its placement and
+  the imported objects stay. Saved projects keep everything as before.
 - The keyframe panel under the timeline has a fixed height (taller when the timeline is narrow), so
   selecting a keyframe no longer shifts the tracks up or down.
 - **Extrude a face** of a cube or panel: point the mouse at a face in the director view and press **E**,

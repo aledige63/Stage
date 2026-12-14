@@ -82,6 +82,17 @@ describe('gruppi nell\'esportazione', () => {
     const m = buildManifest(store.getState(), [], meta) as { extensions: Record<string, unknown> };
     expect((m.extensions['stage.scene_objects'] as Record<string, unknown>[])[0].parts_move_during_shot).toBe(true);
   });
+
+  it('un pezzo che si muove a metà e torna dov\'era: avviso lo stesso (non solo primo e ultimo fotogramma)', () => {
+    const p = { pos: [-0.6, 0.6, -0.45] as [number, number, number], scale: [1.8, 0.4, 0.1] as [number, number, number] };
+    const key = (id: string, time: number, rx: number) => ({ id, time, easing: 'inout' as const, pos: p.pos, rot: [rx, 0, 0] as [number, number, number], scale: p.scale });
+    scene([sofa], { keys: [key('k1', 0, 0), key('k2', 1.5, 0), key('k3', 2.5, -25), key('k4', 3.5, 0), key('k5', 5, 0)] });
+    const d = generateSceneDescription(store.getState());
+    expect(d.limitations.find(l => l.code === 'group_part_moves')?.text_en).not.toMatch(/still|static/i);
+    expect(d.completeness).toBe('approximate');
+    const m = buildManifest(store.getState(), [], meta) as { extensions: Record<string, unknown> };
+    expect((m.extensions['stage.scene_objects'] as Record<string, unknown>[])[0].parts_move_during_shot).toBe(true);
+  });
 });
 
 describe('luce nel manifest', () => {

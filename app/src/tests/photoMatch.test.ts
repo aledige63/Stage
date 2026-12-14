@@ -115,12 +115,20 @@ describe('foto dell\'ambiente nel progetto', () => {
     expect(() => validate(bad)).toThrow();
   });
 
-  it('il progetto allegato al pacchetto non porta la foto, solo nome e allineamento', async () => {
+  it('il progetto allegato al pacchetto non porta la foto né il nome del file, solo ID e allineamento', async () => {
     const { packageProjectFile } = await import('../export/package');
     const p = packageProjectFile({ ...store.getState(), photo }).data.photo;
     expect(p?.data).toBe('');
     expect(p?.align).toEqual(photo.align);
-    expect(p?.fileName).toBe('salotto.jpg');
+    expect(p?.fileName).toBe('');
+    expect(p?.id).toBe('p1');
+  });
+
+  it('il progetto allegato al pacchetto non porta la scena Blender né il nome del suo file', async () => {
+    const { packageProjectFile } = await import('../export/package');
+    const blenderScene = { id: 's1', fileName: 'salotto.glb', glb: 'Z2xURgI=', bytes: 5, offset: [1, 0, 2] as [number, number, number], yaw: 30 };
+    const b = packageProjectFile({ ...store.getState(), blenderScene }).data.blenderScene;
+    expect(b).toEqual({ ...blenderScene, glb: '', fileName: '' });
   });
 
   it('le linee di partenza danno già una camera valida', () => {

@@ -110,7 +110,7 @@ export function generateSceneDescription(s: AppState): SceneDescription {
 
   // gruppo con un pezzo che si muove: il gruppo si descrive com'è all'apertura (avviso anche per il Compiler)
   for (const o of props.filter(x => groupInfo(x)?.parts.some(objectMoves))) {
-    limitations.push({ code: 'group_part_moves', section: 'composition', blocking: false, object_id: o.id, text_en: `A piece of "${o.label!.trim()}" moves during the shot: its size and description refer to the opening only, as if it were still.` });
+    limitations.push({ code: 'group_part_moves', section: 'composition', blocking: false, object_id: o.id, text_en: `A piece of "${o.label!.trim()}" moves during the shot: its size and description refer to the opening (time 0) only, not to its later positions.` });
   }
 
   const comp: Sentence[] = [];
