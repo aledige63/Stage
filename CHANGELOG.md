@@ -6,6 +6,13 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 ## [Unreleased]
 
 ### Added
+- **Fact map in the Compiler package**: when the package carries both the guide text and the scene
+  description (and the guide text is Stage's own, not edited by hand), it also carries
+  `prompts/semantic_map.json` (`stage.semantic_map`). It lists the facts each guide line and each
+  description sentence expresses (camera moves, turns, paths, poses, framing...), built from the same
+  data as the texts, so the Compiler can drop a guide line only when every one of its facts is already
+  in the description. Both texts stay complete and unchanged; in the description JSON each sentence now
+  starts its own part (the composed text is the same).
 - **Gizmo shortcuts and fine movement**: in the director view **M**, **R** and **S** switch the gizmo to
   move, rotate and scale (not while the camera view has the keyboard, where R and S move the camera).
   Holding **Shift** while dragging the gizmo moves, rotates or scales five times slower, for objects,

@@ -12,7 +12,7 @@ import { compilerFigures, guideLabelOf, guideNameOf, isNamedProp, uprightSize } 
  */
 
 export type AssetId = 'video-main' | 'video-text' | 'opening-image' | 'opening-text' | 'closing-image' | 'closing-text' | 'project'
-  | 'scene-description' | 'scene-description-text';
+  | 'scene-description' | 'scene-description-text' | 'semantic-map';
 
 export interface PackageAsset {
   id: AssetId;
@@ -241,6 +241,7 @@ export function buildManifest(s: AppState, assets: PackageAsset[], meta: Manifes
           ...meta.sceneDescription,
         },
       } : {}),
+      ...(has('semantic-map') ? { 'stage.semantic_map': { version: 1, asset_id: 'semantic-map' } } : {}),
       'stage.texts': texts,
       'stage.presence_method': {
         method: 'mesh_frustum',

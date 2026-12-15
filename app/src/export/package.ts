@@ -19,7 +19,9 @@ import { compilerChecks } from './compilerChecks';
 import { exportFrames } from './compilerData';
 import { buildManifest, mediaDescriptions, type AssetId, type PackageAsset } from './manifest';
 import { makeZip, sha256, type ZipEntry } from './zip';
-import { composeDescription, descriptionOverLimits, descriptionRefs, generateSceneDescription } from './sceneDescription';
+import { composeDescription, descriptionOverLimits, descriptionRefs, describeScene, generateSceneDescription } from './sceneDescription';
+import { buildSemanticMap } from './semanticMap';
+import { compilerPromptLines } from './prompt';
 
 /**
  * Pacchetto Stage → Compiler (ZIP v1). Un'unica istantanea della scena, presa all'avvio: testi e
@@ -109,7 +111,8 @@ export async function exportPackage(opts: {
       text('closing-text', 'prompts/closing_guide.txt', generatePicturePrompt(snap, 'final', f.sceneTime(f.count - 1)));
     }
     // descrizione autonoma: stessa istantanea dei testi; il TXT è solo per consultazione
-    const description = opts.parts.description ? generateSceneDescription(snap) : null;
+    const described = opts.parts.description ? describeScene(snap) : null;
+    const description = described?.description ?? null;
     if (description) {
       files.push({ id: 'scene-description', path: 'prompts/scene_action_en.json', kind: 'json', mime: 'application/json', data: enc.encode(JSON.stringify(description, null, 2)) });
       files.push({
@@ -117,6 +120,23 @@ export async function exportPackage(opts: {
         data: enc.encode(composeDescription(snap, description)),
         extra: { description_en: 'Readable copy of prompts/scene_action_en.json with Stage names, for consultation only; the JSON is authoritative.' },
       });
+    }
+    // mappa dei fatti: solo con guida e descrizione generate da Stage (guida non modificata a mano)
+    const guideFile = files.find(x => x.id === 'video-text');
+    const descFile = files.find(x => x.id === 'scene-description');
+    if (described && guideFile && descFile) {
+      const lines = compilerPromptLines(snap);
+      const guideText = new TextDecoder().decode(guideFile.data);
+      if (lines.map(l => l.text).join('\n') === guideText) {
+        const map = buildSemanticMap({
+          guide: { source: { asset_id: 'video-text', path: guideFile.path, sha256: await sha256(guideFile.data) }, text: guideText, lines },
+          description: { source: { asset_id: 'scene-description', path: descFile.path, sha256: await sha256(descFile.data) }, segments: described.segments },
+        });
+        files.push({
+          id: 'semantic-map', path: 'prompts/semantic_map.json', kind: 'json', mime: 'application/json', data: enc.encode(JSON.stringify(map, null, 2)),
+          extra: { description_en: 'Optional map of the facts each guide line and each description sentence expresses (stage-semantic-map, schema 1). Both texts stay complete.' },
+        });
+      }
     }
     if (opts.parts.project) {
       files.push({ id: 'project', path: 'auxiliary/project.stage.json', kind: 'json', mime: 'application/json', data: enc.encode(JSON.stringify(packageProjectFile(snap), null, 2)) });

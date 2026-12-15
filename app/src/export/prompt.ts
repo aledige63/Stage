@@ -5,6 +5,7 @@ import { panDelta } from '../engine/interpolation';
 import { isMannequin, objectHeight, objectSize, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type ObjectRole, type SceneObject, type StyleState, type Vec3 } from '../store';
 import { describePose, poseMatters, postureChange, postureOf, type Posture } from '../engine/poseText';
 import { framePresence } from './presence';
+import { at, cameraSegmentFacts, cameraStillFact, figureFact, finalCameraFacts, objectFact, openingCameraFacts, shotFacts, span, unmodeled, whole, type FactSpec, type FactTopic, type TextSegment } from './semanticMap';
 import { baseCameraAt, bodyPoseAt, bodyWorld, hasPoseAnimation, keyBodyPose, postureStep, cameraAt, followMode, headTop, lockTarget, objectAt, objectMoves, subjectAt, toBaseAt } from '../engine/subjectMotion';
 
 // Descrive in inglese il movimento della timeline, tratto per tratto, per accompagnare
@@ -25,7 +26,12 @@ export interface Subject {
 export interface Wording {
   subject: string;
   compact: boolean;
+  /** ID di ciò attorno a cui gira la camera ('frame_center' se nessuno): per la mappa dei fatti */
+  pivot?: string;
 }
+
+/** Un pezzo di movimento della camera, come dato (mappa dei fatti). */
+export interface SegmentFact { property: string; value: unknown; reference?: 'camera_at_interval_start' | 'world_vertical' | 'subject_facing' }
 
 const ORIGINAL: Wording = { subject: 'the subject', compact: false };
 
@@ -69,10 +75,14 @@ export const EASING_TEXT: Record<Easing, string> = {
 };
 
 /** sA, sB: il soggetto all'inizio e alla fine del tratto (può essersi spostato). */
-export function describeSegment(a: Keyframe, b: Keyframe, sA: Subject, sB: Subject, w: Wording): string {
+export function describeSegment(a: Keyframe, b: Keyframe, sA: Subject, sB: Subject, w: Wording, facts: SegmentFact[] = []): string {
   const A = a.camera;
   const B = b.camera;
-  if (a.easing === 'hold') return 'the camera holds perfectly still';
+  const pivot = w.pivot ?? 'unknown';
+  if (a.easing === 'hold') {
+    facts.push({ property: 'motion', value: 'stationary' });
+    return 'the camera holds perfectly still';
+  }
 
   const parts: string[] = [];
   const PA = v(A.pos);
@@ -85,6 +95,7 @@ export function describeSegment(a: Keyframe, b: Keyframe, sA: Subject, sB: Subje
   if (Math.abs(dAz) > 15 && moved > 0.3 && a.path !== 'pan') {
     // azimut crescente = la camera va verso la sua destra
     parts.push(`orbits ${Math.round(Math.abs(dAz))} degrees around ${w.subject}, moving to the ${dAz > 0 ? 'right' : 'left'}`);
+    facts.push({ property: 'orbit', value: { angle_deg: Math.round(Math.abs(dAz)), direction: dAz > 0 ? 'right' : 'left', pivot } });
   }
 
   // avvicinamento / allontanamento
@@ -94,6 +105,7 @@ export function describeSegment(a: Keyframe, b: Keyframe, sA: Subject, sB: Subje
   if (!subjectTravels) {
     if (ratio < 0.8) parts.push(`dollies in toward ${w.subject}${w.compact ? '' : ' (physical push-in)'}`);
     else if (ratio > 1.25) parts.push(`dollies back away from ${w.subject}${w.compact ? '' : ' (pull-out)'}`);
+    if (ratio < 0.8 || ratio > 1.25) facts.push({ property: 'dolly', value: { direction: ratio < 0.8 ? 'in' : 'out', pivot } });
   } else {
     // soggetto in movimento: la direzione del carrello è quella del corpo camera, non la distanza
     // (camera che indietreggia mentre il soggetto la raggiunge = dolly back, non push-in)
@@ -102,6 +114,9 @@ export function describeSegment(a: Keyframe, b: Keyframe, sA: Subject, sB: Subje
     const framing = ratio < 0.8 ? `, ${w.subject} getting closer and larger in frame` : ratio > 1.25 ? `, ${w.subject} getting farther and smaller in frame` : `, keeping ${w.subject} at about the same distance`;
     if (along > 0.3) parts.push(`physically dollies forward${framing}`);
     else if (along < -0.3) parts.push(`physically dollies backward${framing}`);
+    if (Math.abs(along) > 0.3) {
+      facts.push({ property: 'dolly', value: { direction: along > 0 ? 'forward' : 'backward', subject_in_frame: ratio < 0.8 ? 'closer' : ratio > 1.25 ? 'farther' : 'same_distance', pivot }, reference: 'camera_at_interval_start' });
+    }
   }
 
   // movimento verticale
@@ -113,6 +128,7 @@ export function describeSegment(a: Keyframe, b: Keyframe, sA: Subject, sB: Subje
     parts.push(pedestal
       ? `${verb} vertically on a pedestal from ${PA.y.toFixed(1)} m to ${PB.y.toFixed(1)} m keeping the same tilt`
       : `${verb} on a crane from ${PA.y.toFixed(1)} m to ${PB.y.toFixed(1)} m${w.compact ? '' : ' while staying aimed at the subject'}`);
+    facts.push({ property: pedestal ? 'pedestal' : 'crane', value: { direction: dy > 0 ? 'up' : 'down', from_m: +PA.y.toFixed(1), to_m: +PB.y.toFixed(1) }, reference: 'world_vertical' });
   }
 
   // carrello laterale (camera e target si spostano insieme)
@@ -120,7 +136,10 @@ export function describeSegment(a: Keyframe, b: Keyframe, sA: Subject, sB: Subje
     const fwd = v(A.target).sub(PA).setY(0).normalize();
     const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
     const lateral = PB.clone().sub(PA).dot(right);
-    if (Math.abs(lateral) > 0.5) parts.push(`trucks ${lateral > 0 ? 'right' : 'left'} by about ${Math.abs(lateral).toFixed(1)} m`);
+    if (Math.abs(lateral) > 0.5) {
+      parts.push(`trucks ${lateral > 0 ? 'right' : 'left'} by about ${Math.abs(lateral).toFixed(1)} m`);
+      facts.push({ property: 'truck', value: { direction: lateral > 0 ? 'right' : 'left', distance_m: +Math.abs(lateral).toFixed(1) }, reference: 'camera_at_interval_start' });
+    }
   }
 
   // pan / tilt con camera quasi ferma
@@ -129,23 +148,36 @@ export function describeSegment(a: Keyframe, b: Keyframe, sA: Subject, sB: Subje
     const dB = v(B.target).sub(PB).normalize();
     const yaw = panDelta(A, B, a.extraTurns) * RAD;
     const pitch = (Math.asin(dB.y) - Math.asin(dA.y)) * RAD;
-    if (Math.abs(yaw) > 8) parts.push(`${moved < 0.01 ? 'stays fixed in place and ' : ''}pans ${yaw > 0 ? 'left' : 'right'} ${Math.round(Math.abs(yaw))} degrees`);
-    if (Math.abs(pitch) > 6) parts.push(`tilts ${pitch > 0 ? 'up' : 'down'} ${Math.round(Math.abs(pitch))} degrees`);
+    if (Math.abs(yaw) > 8) {
+      parts.push(`${moved < 0.01 ? 'stays fixed in place and ' : ''}pans ${yaw > 0 ? 'left' : 'right'} ${Math.round(Math.abs(yaw))} degrees`);
+      facts.push({ property: 'pan', value: { direction: yaw > 0 ? 'left' : 'right', angle_deg: Math.round(Math.abs(yaw)), body_fixed: moved < 0.01 } });
+    }
+    if (Math.abs(pitch) > 6) {
+      parts.push(`tilts ${pitch > 0 ? 'up' : 'down'} ${Math.round(Math.abs(pitch))} degrees`);
+      facts.push({ property: 'tilt', value: { direction: pitch > 0 ? 'up' : 'down', angle_deg: Math.round(Math.abs(pitch)) } });
+    }
   }
 
   // zoom ottico
   const zoom = B.focal / A.focal;
   if (zoom > 1.12) parts.push(`zooms in optically from ${Math.round(A.focal)}mm to ${Math.round(B.focal)}mm`);
   else if (zoom < 0.89) parts.push(`zooms out optically from ${Math.round(A.focal)}mm to ${Math.round(B.focal)}mm`);
+  if (zoom > 1.12 || zoom < 0.89) facts.push({ property: 'zoom', value: { direction: zoom > 1 ? 'in' : 'out', from_mm: Math.round(A.focal), to_mm: Math.round(B.focal) } });
 
   // roll
   const dRoll = B.roll - A.roll;
   if (Math.abs(dRoll) > 5) {
     parts.push(Math.abs(dRoll) >= 300 ? `performs a ${Math.round(Math.abs(dRoll))}-degree barrel roll around the lens axis` : Math.abs(B.roll) < 2 ? 'rolls back to a level horizon' : `rolls to a ${Math.round(Math.abs(B.roll))}-degree dutch angle`);
+    facts.push({ property: 'roll', value: Math.abs(dRoll) >= 300 ? { barrel_roll_deg: Math.round(Math.abs(dRoll)) } : Math.abs(B.roll) < 2 ? { to: 'level' } : { to_dutch_deg: Math.round(Math.abs(B.roll)) } });
   }
 
-  if (!parts.length) return 'the camera stays almost static';
+  if (!parts.length) {
+    facts.push({ property: 'motion', value: 'almost_static' });
+    return 'the camera stays almost static';
+  }
+  facts.push({ property: 'easing', value: a.easing });
   const zoomOnly = parts.length === 1 && parts[0].startsWith('zooms');
+  if (zoomOnly) facts.push({ property: 'body_moves', value: false });
   const joined = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0];
   const text = 'the camera ' + joined + ' ' + EASING_TEXT[a.easing];
   return zoomOnly ? text + ' (the camera body does not move)' : text;
@@ -244,6 +276,39 @@ export function poseChangeText(s: AppState, o: SceneObject, c: ReturnType<typeof
   }
   return `${verb ?? 'changes pose'}${where}, ending ${describePose(c.to)}`;
 }
+
+/** Fatti di un cambio di posa (come poseChangeText); il supporto solo se il testo lo nomina. */
+export function poseChangeFacts(s: AppState, o: SceneObject, c: ReturnType<typeof poseChanges>[number], named: (x: SceneObject) => boolean): FactSpec[] {
+  const verb = postureChange(postureOf(c.from), postureOf(c.to));
+  const usable = (x: SceneObject | null) => (x && (isNamedProp(x) || roleOf(x) === 'subject') ? x : null);
+  const when = span(c.t0, c.t1);
+  const ev = `pose@${when.t0}`;
+  const out = [figureFact(o.id, ev, 'posture', when, 'pose_change', { verb: verb ?? 'changes pose', to_posture: postureOf(c.to), to_pose_en: describePose(c.to) })];
+  const sup = verb === 'stands up' || verb === 'gets up' ? usable(supportOf(s, o, c.t0)) : verb ? usable(supportOf(s, o, c.t1)) : null;
+  if (sup && named(sup)) out.push(figureFact(o.id, ev, 'posture', when, verb === 'stands up' || verb === 'gets up' ? 'support_left' : 'support_reached', sup.id, undefined, [sup.id]));
+  return out;
+}
+
+/** Fatti della posa di un manichino al tempo 0 (per tutta la ripresa se è ferma), con il supporto se nominato. */
+export function poseFacts(o: SceneObject, scope: 'static' | 'start' | 'opening', supportId: string | null): FactSpec[] {
+  const pose = bodyPoseAt(o, 0);
+  const when = scope === 'static' ? whole : at(0);
+  const out = [figureFact(o.id, 'pose', 'posture', when, 'pose', { posture: postureOf(pose), pose_en: describePose(pose) })];
+  if (scope === 'static') out.push(figureFact(o.id, 'pose', 'posture', whole, 'pose_static', true));
+  if (supportId) out.push(figureFact(o.id, 'pose', 'posture', when, 'support', supportId, undefined, [supportId]));
+  return out;
+}
+
+/** Oggetto di scena: cosa rappresenta e quanto è grande (all'apertura). */
+export function propFacts(o: SceneObject): FactSpec[] {
+  const out = [objectFact(o.id, 'identity', 'props', whole, 'represents', o.label!.trim())];
+  const u = uprightSize(o);
+  if (u) out.push(objectFact(o.id, 'size', 'props', at(0), 'size_m', { length: +u[0].toFixed(2), width: +u[1].toFixed(2), height: +u[2].toFixed(2) }));
+  return out;
+}
+
+/** Lato dell'inquadratura per la coordinata x del riquadro (-1..1), come nei testi. */
+export const frameSide = (x: number) => (x < -0.33 ? 'left' : x > 0.33 ? 'right' : 'center');
 
 /**
  * Figura verso cui un oggetto si sposta nel tratto a→b: la distanza scende di almeno il 40% e la
@@ -868,7 +933,8 @@ export function guideLabelOf(s: AppState, o: SceneObject): string {
 }
 
 /** Spostamento di una figura senza metri: direzioni come si vedono nel video guida. */
-function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: boolean, tracked = false, toward = '', inPlace = false): string {
+function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: boolean, tracked = false, toward = '', inPlace = false,
+  o?: SceneObject, near?: SceneObject | null, facts: FactSpec[] = []): string {
   if (a.easing === 'hold') return '';
   const cam = cameraAt(s, a.time);
   const fwd = v(cam.target).sub(v(cam.pos)).setY(0).normalize();
@@ -883,8 +949,22 @@ function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: b
   const turn = b.rot[1] - a.rot[1];
   const turning = Math.abs(turn) > 10 ? `gradually turns approximately ${Math.round(Math.abs(turn))} degrees to its own ${turn > 0 ? 'left' : 'right'}` : '';
   const ease = a.easing === 'linear' ? '' : `, ${EASING_TEXT[a.easing]}`;
+  // fatti (mappa): direzioni rispetto alla camera all'inizio del tratto, svolta rispetto al proprio corpo
+  const when = span(a.time, b.time);
+  const ev = `seg@${when.t0}`;
+  const topic: FactTopic = path.length ? 'subject_path' : 'turn';
+  const fact = (property: string, value: unknown, reference?: 'own_body' | 'camera_at_interval_start' | 'world_vertical', objs?: string[]) =>
+    o && facts.push(figureFact(o.id, ev, topic, when, property, value, reference, objs));
+  const turnFacts = () => {
+    if (turning) fact('turn', { angle_deg: Math.round(Math.abs(turn)), direction: turn > 0 ? 'left' : 'right' }, 'own_body');
+    if (ease) fact('easing', a.easing);
+  };
+  const towardFact = () => { if (toward && near) fact('toward', near.id); };
+  const refTrajectory = () => facts.push(unmodeled('guide', 'reference_trajectory'));
   // seguita dalla camera: sullo schermo resta quasi ferma, conta il percorso nella scena
   if (tracked && (path.length || turning)) {
+    refTrajectory();
+    turnFacts();
     return `${first ? 'follows' : 'continues along'} the reference trajectory${turning ? ` and ${turning}` : ''}${ease}`;
   }
   // se la camera si muove per buona parte del tratto, direzione nella scena e spostamento sullo
@@ -892,13 +972,25 @@ function describeFigureSegment(s: AppState, a: ObjectKey, b: ObjectKey, first: b
   if (path.length && cameraMovingShare(s, a.time, b.time) > 0.5) {
     // avvicinarsi o allontanarsi resta vero anche con la camera in movimento; il lato no
     const depth = `${Math.abs(along) > 0.5 ? `, ${path[0]}` : ''}${toward ? `, toward ${toward}` : ''}`;
+    refTrajectory();
+    facts.push(unmodeled('guide', 'preserve_screen_position'));
+    if (Math.abs(along) > 0.5) fact('depth_direction', along < 0 ? 'toward_camera' : 'away_from_camera', 'camera_at_interval_start');
+    towardFact();
+    turnFacts();
     return `${first ? 'follows' : 'continues along'} the reference trajectory${depth}${turning ? `${depth ? ',' : ''} and ${turning}` : ''}${ease}. `
       + 'Preserve its changing screen position and distance from the camera as shown in the reference';
   }
   if (path.length) {
     const route = `${first ? 'follows' : 'continues along'} the reference trajectory, ${path.length > 1 ? `${path[0]} while ${path.slice(1).join(' and ')}` : path[0]}${toward ? `, toward ${toward}` : ''}`;
+    refTrajectory();
+    if (Math.abs(along) > 0.2) fact('depth_direction', along < 0 ? 'toward_camera' : 'away_from_camera', 'camera_at_interval_start');
+    if (Math.abs(side) > 0.2) fact('lateral_direction', side > 0 ? 'right' : 'left', 'camera_at_interval_start');
+    if (Math.abs(d.y) > 0.2) fact('vertical_direction', d.y > 0 ? 'up' : 'down', 'world_vertical');
+    towardFact();
+    turnFacts();
     return `${route}${turning ? `, and ${turning}` : ''}${ease}`;
   }
+  if (turning) turnFacts();
   return turning ? `${turning}${ease}` : '';
 }
 
@@ -968,13 +1060,39 @@ function compilerContext(s: AppState) {
     const rel = mx === undefined ? '' : `, to the ${box.x < mx ? 'left' : 'right'} of ${short(m!)}`;
     return `${named || short(o)} ${box.whole ? 'fully visible' : 'partly visible'} ${where}${rel}`;
   };
+  /** I fatti di looks(): ciò che la frase dice di quella figura in quell'istante. */
+  const lookFacts = (o: SceneObject, c: CameraState, t: number, event: string, topic: FactTopic): FactSpec[] => {
+    const when = at(t);
+    const f = (property: string, value: unknown, reference?: 'frame' | 'subject_facing') => figureFact(o.id, event, topic, when, property, value, reference);
+    if (isMannequin(o)) {
+      const crop = frameCrop(o, c, t, aspect);
+      const edge = sideCutOf(s, o, t, aspect);
+      if (!crop && !edge) return [f('frame_presence', 'out_of_frame')];
+      if (edge) return [f('frame_presence', { state: 'partial', edge }, 'frame'), ...(crop ? [f('view_side', sideOf(o, c, t), 'subject_facing'), f('facing', crop.facing)] : [])];
+      return [f('frame_presence', 'in_frame'), f('shot_size', crop!.size), f('view_side', sideOf(o, c, t), 'subject_facing'), f('facing', crop!.facing), ...(crop!.cut ? [f('frame_cut', crop!.cut)] : [])];
+    }
+    if (!framePosition(s, o, t, aspect)) return [f('frame_presence', 'out_of_frame')];
+    const box = boxInFrame(o, c, t, aspect);
+    const m = figures.find(x => isMannequin(x) && x !== o);
+    const mx = m ? framePosition(s, m, t, aspect)?.x : undefined;
+    return [f('visibility', box.whole ? 'whole' : 'partial'), f('frame_side', frameSide(box.x), 'frame'),
+      ...(mx === undefined ? [] : [figureFact(o.id, event, topic, when, 'side_of_figure', { figure: m!.id, side: box.x < mx ? 'left' : 'right' }, 'frame', undefined)])];
+  };
 
-  return { aspect, shape, figures, many, allMann, noun, group, guideName, given, label, cite, charName, short, lens, looks };
+  return { aspect, shape, figures, many, allMann, noun, group, guideName, given, label, cite, charName, short, lens, looks, lookFacts };
 }
 
 export function generateCompilerPrompt(s: AppState): string {
+  return compilerPromptLines(s).map(l => l.text).join('\n');
+}
+
+/** Gradi di inclinazione (dutch) come li dice il testo; 0 se la camera è dritta. */
+export const dutchDeg = (c: CameraState) => (Math.abs(c.roll) > 3 ? Math.round(Math.abs(c.roll)) : 0);
+
+/** Il testo guida riga per riga, con i fatti che ogni riga esprime (mappa dei fatti). */
+export function compilerPromptLines(s: AppState): TextSegment[] {
   s = semanticState(s);
-  const { aspect, shape, figures, many, allMann, noun, group, guideName, label, charName, short, lens, looks } = compilerContext(s);
+  const { aspect, shape, figures, many, allMann, noun, group, guideName, label, charName, short, lens, looks, lookFacts } = compilerContext(s);
   const figureMoves = figures.filter(objectMoves);
   const keys = s.keyframes.map(k => ({ ...k, camera: cameraAt(s, k.time) }));
   const fol = followed(s);
@@ -982,6 +1100,9 @@ export function generateCompilerPrompt(s: AppState): string {
   const camMoves = !!fol || keyMoves;
   const first = keys[0]?.camera ?? cameraAt(s, 0);
   const lines: string[] = [];
+  const lineFacts: FactSpec[][] = [];
+  const push = (text: string, facts: FactSpec[]) => { lines.push(text); lineFacts.push(facts); };
+  const guideOnly = (label: string) => unmodeled('guide', label);
   // camera a mano su una base ferma: non è un'immagine immobile, si dice "base"
   const shaky = s.handheld.enabled && s.handheld.intensity > 0;
   const still = shaky ? 'the camera base stays in place' : 'the camera remains stationary';
@@ -989,13 +1110,13 @@ export function generateCompilerPrompt(s: AppState): string {
 
   // ruolo della guida
   if (figureMoves.length) {
-    lines.push(`Use the reference video as a combined guide for camera movement and the movement of ${mapped}. Follow its timing, trajectory, changes of orientation and evolving framing.`);
+    push(`Use the reference video as a combined guide for camera movement and the movement of ${mapped}. Follow its timing, trajectory, changes of orientation and evolving framing.`, [guideOnly('reference_video_role')]);
   } else if (figures.length) {
     // nel Compiler non esiste un ruolo "camera + posizione": anche una figura ferma va associata
     const whose = `the ${many ? `${group}’ positions` : `${noun(figures[0])}’s position`}`;
-    lines.push(`Use the reference video as a combined guide for camera movement and ${mapped}. Follow its timing and evolving framing, and ${whose} and orientation.`);
+    push(`Use the reference video as a combined guide for camera movement and ${mapped}. Follow its timing and evolving framing, and ${whose} and orientation.`, [guideOnly('reference_video_role')]);
   } else {
-    lines.push('Use the reference video as a guide for camera movement only. Follow its timing, trajectory and evolving framing.');
+    push('Use the reference video as a guide for camera movement only. Follow its timing, trajectory and evolving framing.', [guideOnly('reference_video_role')]);
   }
 
   // associazione figura → soggetto, e cosa non va riprodotto
@@ -1009,9 +1130,9 @@ export function generateCompilerPrompt(s: AppState): string {
     const look = allMann ? 'identity, appearance, clothing' : 'identity, appearance';
     // "The red mannequin and white box": l'articolo solo sul primo
     const shapeNames = listOf(figures.map((o, i) => (i ? label(o).replace(/^the /, '') : label(o))), 'and');
-    lines.push(many
+    push(many
       ? `${CAP(shapeNames)} represent their assigned ${group}' ${what}. Their ${look} and environment come from separate references.`
-      : `${CAP(shapeNames)} represents its assigned ${noun(figures[0])}'s ${what}. Its ${look} and environment come from separate references.`);
+      : `${CAP(shapeNames)} represents its assigned ${noun(figures[0])}'s ${what}. Its ${look} and environment come from separate references.`, [guideOnly('figure_mapping')]);
     // la forma con il suo colore ("red mannequin", "blue box"), oppure il nome dell'oggetto importato
     const shapes = [...new Set(figures.map(o => guideName(o).replace(/^the /, '')))];
     // misure delle forme che stanno per un soggetto (un'auto...): danno a H3 la scala
@@ -1020,12 +1141,12 @@ export function generateCompilerPrompt(s: AppState): string {
       return d ? `${guideName(o)} is ${d}` : null;
     }).filter((x): x is string => !!x);
     if (sizes.length) lines[lines.length - 1] += ` ${sizes.map(x => CAP(x)).join('. ')}.`;
-    lines.push(`Render the assigned ${many ? group : noun(figures[0])}, not the ${listOf(shapes, 'or')} ${shapes.length > 1 || many ? 'shapes' : 'shape'}.`);
+    push(`Render the assigned ${many ? group : noun(figures[0])}, not the ${listOf(shapes, 'or')} ${shapes.length > 1 || many ? 'shapes' : 'shape'}.`, [guideOnly('render_not_shapes')]);
   }
-  for (const o of props) lines.push(propLine(guideName(o), o));
+  for (const o of props) push(propLine(guideName(o), o), [...propFacts(o), guideOnly('replace_proxy_shape')]);
   const grid = s.style.subject === 'nessuno' ? 'the floor grid and reference columns' : 'the floor grid';
-  lines.push(`Exclude ${grid}${blocks ? ` and the ${props.length ? 'other ' : ''}simple 3D blocks` : ''} and do not transfer the reference video's audio.${blocks && !figures.length ? ' The target environment comes from separate references.' : ''}`);
-  lines.push(`${/^(8|11|18)(\D|$)/.test(String(s.duration)) ? 'An' : 'A'} ${s.duration}-second continuous shot in ${s.aspect === '16:9' ? 'horizontal 16:9' : 'vertical 9:16'} framing, with no cuts.`);
+  push(`Exclude ${grid}${blocks ? ` and the ${props.length ? 'other ' : ''}simple 3D blocks` : ''} and do not transfer the reference video's audio.${blocks && !figures.length ? ' The target environment comes from separate references.' : ''}`, [guideOnly('exclusions')]);
+  push(`${/^(8|11|18)(\D|$)/.test(String(s.duration)) ? 'An' : 'A'} ${s.duration}-second continuous shot in ${s.aspect === '16:9' ? 'horizontal 16:9' : 'vertical 9:16'} framing, with no cuts.`, shotFacts(s.duration, s.aspect));
 
   // inquadratura di partenza
   const startStill = fol ? !(fol.keys![0].time < 0.05 && fol.keys![0].easing !== 'hold')
@@ -1035,21 +1156,22 @@ export function generateCompilerPrompt(s: AppState): string {
   let open = `Opening: ${view}${who.length ? `: ${who.join('; ')}` : ''}.`;
   const outside = figures.filter(o => !looks(o, first, 0, ''));
   if (outside.length) open += ` ${CAP(listOf(outside.map(charName), 'and'))} ${outside.length > 1 ? 'are' : 'is'} initially outside the frame.`;
-  lines.push(open);
+  push(open, [...openingCameraFacts(startStill, angleAdj(first), dutchDeg(first), first.focal), ...figures.flatMap(o => lookFacts(o, first, 0, 'opening', 'opening'))]);
   // la posa dei personaggi (ferma per tutta la ripresa: Stage non ha ancora pose animate) e ciò su cui poggiano
   const poseName = (x: SceneObject) => (figures.includes(x) ? short(x) : objectName(s, x, ORIGINAL));
   for (const o of figures.filter(isMannequin)) {
     // pose animate: posa di partenza qui, i cambi fra gli eventi in ordine di tempo
+    const sup = poseSupport(s, o);
     if (hasPoseAnimation(o)) {
-      lines.push(`${CAP(short(o))} starts in this pose: ${poseSentence(s, o, poseName, 0, true)}.`);
+      push(`${CAP(short(o))} starts in this pose: ${poseSentence(s, o, poseName, 0, true)}.`, poseFacts(o, 'start', sup?.id ?? null));
       continue;
     }
     const p = poseSentence(s, o, poseName);
-    if (p) lines.push(`${CAP(short(o))} keeps a static pose for the whole shot: ${p}.`);
+    if (p) push(`${CAP(short(o))} keeps a static pose for the whole shot: ${p}.`, poseFacts(o, 'static', sup?.id ?? null));
   }
 
   // eventi in ordine di tempo
-  const events: { t: number; order: number; text: string }[] = [];
+  const events: { t: number; order: number; text: string; facts: FactSpec[] }[] = [];
   const lastKey = (o: SceneObject) => o.keys![o.keys!.length - 1].time;
   const figureBusy = (t0: number, t1: number) => figureMoves.some(o => o.keys!.some((k, i) => i < o.keys!.length - 1 && k.easing !== 'hold' && k.time < t1 - 1e-3 && o.keys![i + 1].time > t0 + 1e-3));
   const camEnd = Math.max(keyMoves ? keys[keys.length - 1].time : 0, fol ? lastKey(fol) : 0);
@@ -1057,15 +1179,15 @@ export function generateCompilerPrompt(s: AppState): string {
   const movingWord = many ? `moving ${group}` : figures.length ? `moving ${noun(figures[0])}` : '';
   if (fol) {
     const w: Wording = { subject: figures.includes(fol) ? short(fol) : objectName(s, fol, ORIGINAL), compact: true };
-    for (const e of followEvents(s, fol, w.subject, w)) events.push({ t: e.t, order: 0, text: e.text });
+    for (const e of followEvents(s, fol, w.subject, w)) events.push({ t: e.t, order: 0, text: e.text, facts: [guideOnly('travelling_camera')] });
   } else if (!camMoves) {
-    if (!s.lock.enabled || !figureMoves.length) events.push({ t: 0, order: 0, text: `${CAP(still)} for the whole shot.` });
+    if (!s.lock.enabled || !figureMoves.length) events.push({ t: 0, order: 0, text: `${CAP(still)} for the whole shot.`, facts: [cameraStillFact(shaky)] });
   } else {
-    if (keys[0].time > 0.05) events.push({ t: 0, order: 0, text: `From 0.0s to ${fmt(keys[0].time)}s, ${still}.` });
+    if (keys[0].time > 0.05) events.push({ t: 0, order: 0, text: `From 0.0s to ${fmt(keys[0].time)}s, ${still}.`, facts: [cameraStillFact(shaky, 0, keys[0].time)] });
     keys.slice(0, -1).forEach((k, i) => {
       const next = keys[i + 1];
       if (k.easing === 'hold') {
-        events.push({ t: k.time, order: 0, text: `From ${fmt(k.time)}s to ${fmt(next.time)}s, ${still}.` });
+        events.push({ t: k.time, order: 0, text: `From ${fmt(k.time)}s to ${fmt(next.time)}s, ${still}.`, facts: [cameraStillFact(shaky, k.time, next.time)] });
         return;
       }
       // il movimento si attribuisce al soggetto solo se la camera lo mira davvero
@@ -1073,9 +1195,11 @@ export function generateCompilerPrompt(s: AppState): string {
       const onSubject = !!subj && aimsAt(s, subj, k.time) && aimsAt(s, subj, next.time);
       const sA = (onSubject && subjectInfo(s, k.time)) || aimed(k.camera);
       const sB = (onSubject && subjectInfo(s, next.time)) || aimed(next.camera);
-      const w: Wording = { subject: !onSubject ? 'the center of the frame' : figures.includes(subj!) ? short(subj!) : objectName(s, subj!, ORIGINAL), compact: true };
+      const w: Wording = { subject: !onSubject ? 'the center of the frame' : figures.includes(subj!) ? short(subj!) : objectName(s, subj!, ORIGINAL), compact: true, pivot: onSubject ? subj!.id : 'frame_center' };
       const keep = figureBusy(k.time, next.time) ? ` Preserve the changing relationship between the camera and the ${movingWord} shown in the reference.` : '';
-      events.push({ t: k.time, order: 0, text: `From ${fmt(k.time)}s to ${fmt(next.time)}s, ${describeSegment(k, next, sA, sB, w)}.${keep}` });
+      const seg: SegmentFact[] = [];
+      const text = `From ${fmt(k.time)}s to ${fmt(next.time)}s, ${describeSegment(k, next, sA, sB, w, seg)}.${keep}`;
+      events.push({ t: k.time, order: 0, text, facts: [...cameraSegmentFacts(k.time, next.time, seg), ...(keep ? [guideOnly('preserve_camera_subject_relation')] : [])] });
     });
   }
   const end = s.duration - 0.05;
@@ -1087,9 +1211,10 @@ export function generateCompilerPrompt(s: AppState): string {
     for (let i = 0; i < k.length - 1; i++) {
       const inPlace = postureStep(o, k[i], k[i + 1]);
       const near = inPlace ? null : towardOf(o, k[i], k[i + 1], figures);
-      const text = describeFigureSegment(s, k[i], k[i + 1], firstMove, o === fol, near ? short(near) : '', inPlace);
+      const facts: FactSpec[] = [];
+      const text = describeFigureSegment(s, k[i], k[i + 1], firstMove, o === fol, near ? short(near) : '', inPlace, o, near, facts);
       if (!text) continue;
-      events.push({ t: k[i].time, order: 2 + rank, text: `From ${fmt(k[i].time)}s to ${fmt(k[i + 1].time)}s, ${firstMove ? charName(o) : short(o)} ${text}.` });
+      events.push({ t: k[i].time, order: 2 + rank, text: `From ${fmt(k[i].time)}s to ${fmt(k[i + 1].time)}s, ${firstMove ? charName(o) : short(o)} ${text}.`, facts });
       firstMove = false;
     }
     // si ferma prima della fine (se non si ferma insieme alla camera, detto sotto)
@@ -1098,14 +1223,15 @@ export function generateCompilerPrompt(s: AppState): string {
       const t0 = lastKey(o);
       const camGoing = camMoves && t0 < camEnd - 0.05 ? ` while the camera continues moving until ${fmt(camEnd)}s` : '';
       const gone = outOfFrameDuring(s, o, t0, end, aspect);
-      events.push({ t: t0, order: 2 + rank, text: gone
+      const rest = restFact(o, t0, s.duration, gone);
+      events.push({ t: t0, order: 2 + rank, facts: [rest, ...(camGoing ? [guideOnly('camera_continues_moving')] : [])], text: gone
         ? `From ${fmt(t0)}s onward, ${charName(o)} remains out of frame${camGoing}.`
         : `From ${fmt(t0)}s onward, ${charName(o)} remains stationary in the scene${camGoing}.` });
     }
   });
   // cambi di posa (pose animate)
   figures.filter(isMannequin).forEach((o, rank) => {
-    for (const c of poseChanges(o)) events.push({ t: c.t0, order: 2 + rank, text: `From ${fmt(c.t0)}s to ${fmt(c.t1)}s, ${short(o)} ${poseChangeText(s, o, c, poseName)}.` });
+    for (const c of poseChanges(o)) events.push({ t: c.t0, order: 2 + rank, text: `From ${fmt(c.t0)}s to ${fmt(c.t1)}s, ${short(o)} ${poseChangeText(s, o, c, poseName)}.`, facts: poseChangeFacts(s, o, c, () => true) });
   });
   // le forme che non sono figure non hanno movimenti descritti: il contratto v1 del Compiler trasferisce
   // solo camera e figure associate (un oggetto di scena che si muove va segnato come Soggetto)
@@ -1114,7 +1240,7 @@ export function generateCompilerPrompt(s: AppState): string {
     for (const o of figures) {
       for (const c of frameChanges(s, o, aspect)) {
         const text = c.enters ? `${short(o)} begins entering the frame from the ${c.side}` : `${short(o)} leaves the frame on the ${c.side}`;
-        events.push({ t: c.t, order: 1, text: `At approximately ${fmt(c.t)}s, ${text}.` });
+        events.push({ t: c.t, order: 1, text: `At approximately ${fmt(c.t)}s, ${text}.`, facts: [frameChangeFact(o, c)] });
       }
     }
   }
@@ -1122,17 +1248,18 @@ export function generateCompilerPrompt(s: AppState): string {
   if (withCam.length) {
     const all = withCam.length === figureMoves.length && figureMoves.length === figures.length;
     const who = all ? (many ? `the ${group}` : `the ${noun(figures[0])}`) : listOf(withCam.map(short), 'and');
-    events.push({ t: camEnd, order: 0, text: `From ${fmt(camEnd)}s to ${fmt(s.duration)}s, ${all && !many ? 'both ' : ''}${shaky ? 'the camera base' : 'the camera'} and ${who} remain stationary.` });
+    events.push({ t: camEnd, order: 0, text: `From ${fmt(camEnd)}s to ${fmt(s.duration)}s, ${all && !many ? 'both ' : ''}${shaky ? 'the camera base' : 'the camera'} and ${who} remain stationary.`,
+      facts: [cameraStillFact(shaky, camEnd, s.duration), ...withCam.map(o => restFact(o, lastKey(o), s.duration, false))] });
   } else if (camMoves && camEnd < end) {
-    events.push({ t: camEnd, order: 0, text: `From ${fmt(camEnd)}s to ${fmt(s.duration)}s, ${still}.` });
+    events.push({ t: camEnd, order: 0, text: `From ${fmt(camEnd)}s to ${fmt(s.duration)}s, ${still}.`, facts: [cameraStillFact(shaky, camEnd, s.duration)] });
   }
   events.sort((a, b) => a.t - b.t || a.order - b.order);
-  lines.push(...events.map(e => e.text));
+  for (const e of events) push(e.text, e.facts);
 
   const target = s.lock.enabled ? lockTarget(s) : null;
   if (target && !target.hidden && objectMoves(target)) {
     const aim = figures.includes(target) ? short(target) : objectName(s, target, ORIGINAL);
-    lines.push(`Throughout the shot, the camera stays aimed at ${aim}, following its movement.`);
+    push(`Throughout the shot, the camera stays aimed at ${aim}, following its movement.`, [aimFact(target)]);
   }
 
   // inquadratura finale
@@ -1141,13 +1268,14 @@ export function generateCompilerPrompt(s: AppState): string {
     const last = cameraAt(s, tEnd);
     // personaggi nella frase dell'inquadratura; gli altri soggetti in una frase propria ciascuno
     const parts = figures.filter(isMannequin).map(o => looks(o, last, tEnd, many ? short(o) : '') ?? `${short(o)} out of frame`);
-    lines.push(`Final composition: ${angleAdj(last)}${dutchText(last)}, ${lens(last)}${parts.length ? `; ${parts.join('; ')}` : ''}, matching the reference.`);
+    push(`Final composition: ${angleAdj(last)}${dutchText(last)}, ${lens(last)}${parts.length ? `; ${parts.join('; ')}` : ''}, matching the reference.`,
+      [...finalCameraFacts(tEnd, angleAdj(last), dutchDeg(last), last.focal), ...figures.filter(isMannequin).flatMap(o => lookFacts(o, last, tEnd, 'final', 'final_framing')), guideOnly('matching_reference')]);
     for (const o of figures.filter(f => !isMannequin(f))) {
       const seen = looks(o, last, tEnd, charName(o));
       const was = framePosition(s, o, Math.max(0, tEnd - 0.5), aspect) !== null;
-      lines.push(seen
+      push(seen
         ? `${CAP(seen.replace(/ (fully|partly) visible/, was ? ' remains $1 visible' : ' is $1 visible'))}, matching the reference.`
-        : `${CAP(charName(o))} is out of frame at the end.`);
+        : `${CAP(charName(o))} is out of frame at the end.`, [...lookFacts(o, last, tEnd, 'final', 'final_framing'), ...(seen ? [guideOnly('matching_reference')] : [])]);
     }
   }
 
@@ -1156,19 +1284,50 @@ export function generateCompilerPrompt(s: AppState): string {
   if (h.enabled && h.intensity > 0) {
     const amount = h.intensity < 0.3 ? 'subtle' : h.intensity < 0.65 ? 'noticeable' : 'strong';
     const pace = h.frequency < 0.7 ? 'slow, floating' : h.frequency > 1.6 ? 'quick, nervous' : 'natural';
-    lines.push(`Handheld camera feel with ${amount}, ${pace} operator shake on top of ${camMoves ? 'the movement' : 'the fixed camera base'}.`);
+    push(`Handheld camera feel with ${amount}, ${pace} operator shake on top of ${camMoves ? 'the movement' : 'the fixed camera base'}.`, [handheldFact(amount, pace, camMoves)]);
   } else if (camMoves) {
     // solo se la camera si muove: con la camera ferma contraddirebbe "stationary"
-    lines.push('Maintain smooth, stable camera movement.');
+    push('Maintain smooth, stable camera movement.', [smoothFact()]);
   }
   // facoltativa (con forme miste basta "Render the assigned…"): si toglie se il testo è troppo lungo
   if (figureMoves.length && allMann && shape === 'mannequin') {
     const paths = figureMoves.length > 1 ? 'the characters’ paths' : 'the character’s path';
     const extra = `Transfer ${paths} and orientation without reproducing the ${shape}${many ? 's’' : '’s'} rigid mechanical appearance.`;
-    if (lines.join('\n').length + extra.length + 1 <= COMPILER_LIMIT) lines.push(extra);
+    if (lines.join('\n').length + extra.length + 1 <= COMPILER_LIMIT) push(extra, [guideOnly('transfer_without_mechanical_look')]);
   }
-  return lines.join('\n');
+  return lines.map((text, i) => ({ text, facts: lineFacts[i] }));
 }
+
+/** Supporto della posa che il testo nomina (oggetto di scena o soggetto), come poseSentence. */
+export function poseSupport(s: AppState, o: SceneObject): SceneObject | null {
+  const sup = supportOf(s, o, 0);
+  const usable = sup && (isNamedProp(sup) || roleOf(sup) === 'subject') ? sup : null;
+  const verb = SUPPORT_VERB[postureOf(bodyPoseAt(o, 0)) as Exclude<Posture, 'standing'>];
+  return usable && verb ? usable : null;
+}
+
+/** Figura ferma (o fuori campo) da t0 alla fine o fino a t1. */
+export function restFact(o: SceneObject, t0: number, t1: number, outOfFrame: boolean): FactSpec {
+  const when = span(t0, t1);
+  return figureFact(o.id, `still@${when.t0}`, 'still', when, outOfFrame ? 'frame_presence' : 'motion', outOfFrame ? 'out_of_frame' : 'stationary', outOfFrame ? 'frame' : undefined);
+}
+
+/** Entrata o uscita dall'inquadratura. */
+export function frameChangeFact(o: SceneObject, c: { t: number; enters: boolean; side: string }): FactSpec {
+  const when = at(c.t);
+  return figureFact(o.id, `frame@${when.t}`, 'subject_path', when, 'frame_presence_change', { change: c.enters ? 'enters' : 'leaves', side: c.side }, 'frame');
+}
+
+/** Camera agganciata a un bersaglio che si muove. */
+export function aimFact(target: SceneObject): FactSpec {
+  const fig = isMannequin(target) || roleOf(target) === 'subject';
+  return { key: 'camera/aim', topic: 'camera_move', ...whole, property: 'aim_lock', value: target.id, ...(fig ? { figure_ids: [target.id] } : { object_ids: [target.id] }) };
+}
+
+export const handheldFact = (amount: string, pace: string, camMoves: boolean): FactSpec =>
+  ({ key: 'camera/handheld', topic: 'camera_move', ...whole, property: 'handheld_shake', value: { amount, pace, over: camMoves ? 'movement' : 'fixed_base' } });
+
+export const smoothFact = (): FactSpec => ({ key: 'camera/stability', topic: 'camera_move', ...whole, property: 'stability', value: 'smooth' });
 
 /** Limite di caratteri del campo "Prompt guida" del Compiler MiniMax (era 2.500, ora 10.000). */
 export const COMPILER_LIMIT = 10000;
