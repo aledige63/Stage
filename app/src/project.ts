@@ -197,6 +197,9 @@ export async function saveProject() {
   const name = sanitizeFileName(s.projectName) + '.stage.json';
   const target = await pickSaveTarget(name, t('file.project'), 'application/json', '.json');
   if (!target) return false;
+  // all'avvio foto e scena tornano dall'archivio del browser con un attimo di ritardo: senza
+  // aspettarle il file uscirebbe senza immagine né modello
+  await restoring;
   const blob = new Blob([JSON.stringify(snapshot(), null, 2)], { type: 'application/json' });
   await target.write(blob);
   return true;
@@ -249,6 +252,9 @@ function withSceneStore<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) =>
   });
 }
 
+/** File grandi (scena, foto) ancora in lettura dall'archivio dopo l'avvio; Salva li aspetta. */
+let restoring: Promise<unknown> = Promise.resolve();
+
 /** Riporta il file della scena nel progetto ripristinato; se manca, la scena viene tolta. */
 async function restoreSceneFile(id: string) {
   let glb: string | undefined;
@@ -287,8 +293,10 @@ export function restoreAutosave() {
     if (!raw) return;
     const data = validate(JSON.parse(raw));
     applyData(data);
-    if (data.blenderScene) void restoreSceneFile(data.blenderScene.id);
-    if (data.photo) void restorePhotoFile(data.photo.id);
+    restoring = Promise.all([
+      data.blenderScene ? restoreSceneFile(data.blenderScene.id) : null,
+      data.photo ? restorePhotoFile(data.photo.id) : null,
+    ]);
   } catch {
     // salvataggio assente o illeggibile: si parte da un progetto vuoto
   }

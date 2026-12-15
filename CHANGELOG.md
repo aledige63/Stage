@@ -48,6 +48,9 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   started is flagged too; its text says the size refers to the opening, without calling it still.
 
 ### Fixed
+- **Saving right after opening Stage keeps the photo**: the environment photo and the imported scene
+  come back from the browser's storage a moment after start-up; **Save** now waits for them, so the
+  saved project always contains them.
 - **Sizes of rotated objects** in the scene description and in the package manifest: the height is now
   the object's side that stands most vertical in the scene. A panel laid flat as a floor was described as
   15 m tall; now it is about 15.1 m long, 11.2 m wide and 0.05 m tall.
