@@ -5,6 +5,8 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-15
+
 ### Added
 - **Fact map in the Compiler package**: when the package carries both the guide text and the scene
   description (and the guide text is Stage's own, not edited by hand), it also carries
@@ -430,6 +432,7 @@ First numbered release.
 - Italian and English interface.
 - Windows and macOS launchers; online version on GitHub Pages.
 
+[0.11.0]: https://github.com/aledige63/Stage/releases/tag/v0.11.0
 [0.10.60]: https://github.com/aledige63/Stage/releases/tag/v0.10.60
 [0.10.50]: https://github.com/aledige63/Stage/releases/tag/v0.10.50
 [0.10.0]: https://github.com/aledige63/Stage/releases/tag/v0.10.0
