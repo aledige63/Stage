@@ -534,6 +534,17 @@ describe('soggetto che entra in campo (test H3 dell\'utente)', () => {
     expect(p).not.toMatch(/<Subject|<Video|subject_definitions|detailed_description|Anna/);
   });
 
+  it('versione per il Compiler: pause di camera e personaggio con inizi scritti diversi restano separate', () => {
+    setup();
+    const st = store.getState();
+    setState({ keyframes: st.keyframes.map(k => k.id === 'b' ? { ...k, time: 5.94 } : k),
+      objects: st.objects.map(o => ({ ...o, keys: o.keys!.map(k => k.id === 'o3' ? { ...k, time: 5.96 } : k) })) });
+    const p = generateCompilerPrompt(store.getState());
+    expect(p).not.toMatch(/both the camera and the character remain stationary/);
+    expect(p).toContain('From 5.9s to 8.0s, the camera remains stationary.');
+    expect(p).toContain('From 6.0s onward, the mapped character remains stationary in the scene.');
+  });
+
   it('versione per il Compiler: un blocco segnato come soggetto (l’auto che arriva e si ferma)', () => {
     setup();
     const st = store.getState();

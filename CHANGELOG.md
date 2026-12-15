@@ -55,6 +55,9 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   started is flagged too; its text says the size refers to the opening, without calling it still.
 
 ### Fixed
+- **Compiler guide text: separate pauses for camera and character when their start times read differently**:
+  a camera stopping at 5.94 s and a character at 5.96 s were written as one pause "from 5.9 s", while
+  the scene description gave 5.9 s and 6.0 s. They are now two lines, matching the description.
 - **Saving right after opening Stage keeps the photo**: the environment photo and the imported scene
   come back from the browser's storage a moment after start-up; **Save** now waits for them, so the
   saved project always contains them.

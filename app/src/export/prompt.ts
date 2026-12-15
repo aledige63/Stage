@@ -1204,7 +1204,8 @@ export function compilerPromptLines(s: AppState): TextSegment[] {
   }
   const end = s.duration - 0.05;
   // i soggetti che si fermano insieme alla camera si dicono nella stessa frase
-  const withCam = camMoves && camEnd < end ? figureMoves.filter(o => Math.abs(lastKey(o) - camEnd) < 0.05) : [];
+  // insieme alla camera solo se l'inizio della pausa si scrive uguale: 5,94 e 5,96 s diventano 5.9 e 6.0, due eventi
+  const withCam = camMoves && camEnd < end ? figureMoves.filter(o => Math.abs(lastKey(o) - camEnd) < 0.05 && fmt(lastKey(o)) === fmt(camEnd)) : [];
   figureMoves.forEach((o, rank) => {
     const k = o.keys!;
     let firstMove = true;
