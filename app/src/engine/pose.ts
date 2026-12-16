@@ -172,19 +172,53 @@ export function applyPose(rig: THREE.Object3D, pose: MannequinPose | undefined) 
     box.union(tmp);
   });
   rig.position.y = box.isEmpty() ? 0 : -box.min.y;
-  // le sagome sostitutive (blocco, cilindro) prendono l'altezza del corpo in posa: da seduto o
-  // accovacciato si abbassano, così il video guida mostra il cambio di posa anche senza il manichino
-  // (in piedi restano alte 1,8 m come sempre; le braccia alzate non le allungano)
-  const k = box.isEmpty() ? 1 : Math.min(1, (box.max.y - box.min.y) / STANDING_BODY);
-  for (const proxy of rig.parent?.children ?? []) {
-    if (proxy === rig || !proxy.userData.part) continue;
-    proxy.scale.y = k;
-    proxy.position.y = (PROXY_HEIGHT * k) / 2;
+  placeProxies(rig, J);
+}
+
+/**
+ * Sagome sostitutive (blocco, cilindro) come il corpo in posa: girate come tutto il corpo (sdraiato =
+ * sagoma sdraiata, su un fianco = di taglio) e lunghe quanto il corpo lungo il suo asse (da seduto o
+ * accovacciato si accorciano; in piedi restano alte 1,8 m; le braccia non contano). Poi appoggiate a terra.
+ */
+function placeProxies(rig: THREE.Object3D, J: Record<string, THREE.Object3D>) {
+  const root = rig.parent;
+  const proxies = root?.children.filter(c => c !== rig && c.userData.part) ?? [];
+  if (!root || !proxies.length) return;
+  rig.updateMatrixWorld(true);
+  const hipsInv = J.hips.matrixWorld.clone().invert();
+  const arms = [J.lShoulder, J.rShoulder].filter(Boolean);
+  const inArm = (o: THREE.Object3D) => { for (let n: THREE.Object3D | null = o; n; n = n.parent) if (arms.includes(n)) return true; return false; };
+  // ingombro del corpo (senza braccia) nel sistema del bacino, dai vertici
+  const body = new THREE.Box3();
+  const v = new THREE.Vector3();
+  const m = new THREE.Matrix4();
+  rig.traverse(o => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || inArm(mesh)) return;
+    m.multiplyMatrices(hipsInv, mesh.matrixWorld);
+    const pos = mesh.geometry.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) body.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(m));
+  });
+  const k = body.isEmpty() ? 1 : Math.min(1, (body.max.y - body.min.y) / STANDING_BODY);
+  const rootInv = root.matrixWorld.clone().invert();
+  const hipsInRoot = new THREE.Matrix4().multiplyMatrices(rootInv, J.hips.matrixWorld);
+  const q = new THREE.Quaternion();
+  new THREE.Matrix4().extractRotation(hipsInRoot).decompose(new THREE.Vector3(), q, new THREE.Vector3());
+  const mid = body.isEmpty() ? 0 : (body.min.y + body.max.y) / 2;
+  const center = new THREE.Vector3(0, mid, 0).applyMatrix4(hipsInRoot);
+  const box = new THREE.Box3();
+  for (const proxy of proxies) {
+    proxy.scale.set(1, k, 1);
+    proxy.quaternion.copy(q);
+    proxy.position.copy(center);
+    // a terra: il punto più basso della sagoma tocca il pavimento
+    proxy.updateMatrixWorld(true);
+    box.setFromObject(proxy, true).applyMatrix4(rootInv);
+    proxy.position.y -= box.min.y;
   }
 }
 
-/** Altezza delle sagome sostitutive (vedi buildMannequin) e del corpo in posa neutra. */
-const PROXY_HEIGHT = 1.8;
+/** Altezza del corpo in posa neutra (le sagome sostitutive, alte 1,8 m, restano così da in piedi). */
 const STANDING_BODY = 1.78;
 
 // ---------------------------------------------------------------------------

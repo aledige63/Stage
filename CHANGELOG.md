@@ -31,6 +31,10 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
   package the object keeps its overall size; the guide video shows the real shape.
 
 ### Fixed
+- **Block and cylinder stand-ins follow a lying mannequin**: when the guide video shows the subject as a
+  block or a cylinder, a lying mannequin was drawn as a short upright cube. The stand-in now turns like
+  the whole body (lying on the back or face down = a flat block as long as the body, on one side = on
+  its edge) and rests on the floor; seated or crouching it still gets shorter.
 - **Photos that are not 16:9: every handle stays reachable**: a photo with a different shape is cropped to
   fill the frame, and the starting handles of the lines (and of the rectangle, scale and shadow) could
   fall in the cropped part, out of reach. They now start inside the visible part of the photo, **Put the
