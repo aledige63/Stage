@@ -5,6 +5,18 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 
 ## [Unreleased]
 
+### Added
+- **Move a single face (G)**: in the director view, mouse on a face of a cube or panel and **G** moves
+  that face along its normal, to lengthen or shorten that part after an extrusion without scaling the
+  whole object. Faces attached on the same plane follow it (thicken the back of a bed and the back of
+  the headboard on it moves too). The object stays one.
+- **Type the size while extruding or moving a face**: during **E** or **G** the digits type the depth or
+  the shift in centimetres (comma for decimals, minus for G); a box in the director view shows the
+  value. Click or Enter confirms, Esc cancels.
+- **Director view from one side**: buttons at the top right of the director view show the scene from
+  the top, bottom, left, right, front or back with one click, looking at the same point from the same
+  distance. From below the view can go under the floor until another side is chosen.
+
 ### Changed
 - **Extrusion works like a 3D program**: **E** on a face of a cube or panel now grows the shape of
   the same object: the new part follows the mouse along the face normal (Shift: slow), a click or Enter

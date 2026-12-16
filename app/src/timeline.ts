@@ -6,7 +6,7 @@ import {
 import { panDelta } from './engine/interpolation';
 import { baseCameraAt, currentPose, effectiveCamera, posedSubjectScale, subjectAt, toBaseAt, toBaseCamera } from './engine/subjectMotion';
 import { pan } from './engine/cameraOps';
-import { cellsCenter, cellsOf, detachedBox, extrudeCell, extrudeDepth, localToWorld, outerCell, shiftCells, type BoxFace } from './engine/extrude';
+import { cellsCenter, cellsOf, detachedBox, extrudeCell, extrudeDepth, linkedSides, localToWorld, outerCell, shiftCells, shiftSides, type BoxFace, type CellSide } from './engine/extrude';
 
 export const DURATION_MIN = 2;
 export const DURATION_MAX = 15;
@@ -593,6 +593,33 @@ export function setExtrudeDepth(id: string, cell: number, face: BoxFace, depth: 
   if (face.sign > 0) max[i] = min[i] + d;
   else min[i] = max[i] - d;
   setCells(id, o.cells!.map((x, k) => (k === cell ? { min, max } : x)));
+}
+
+/**
+ * Spostamento di una faccia (tasto G): la faccia scelta e quelle attaccate sullo stesso piano (vedi
+ * linkedSides) si spostano lungo la normale della faccia di `move` (unità del blocco di base; positivo =
+ * verso l'esterno), da dove erano rispetto al passo precedente `prev`. Così la parte si allunga o si
+ * accorcia senza scalare l'oggetto intero. Restituisce lo spostamento davvero applicato (limitato perché
+ * nessuna cella si annulli).
+ */
+export function moveFace(id: string, sides: CellSide[], face: BoxFace, range: { lo: number; hi: number }, move: number, prev: number): number {
+  const o = store.getState().objects.find(x => x.id === id);
+  if (!o) return prev;
+  const base = BASE_SIZE[o.kind as 'cubo'];
+  if (!base) return prev;
+  const shift = Math.min(range.hi, Math.max(range.lo, move * face.sign));
+  const applied = shift * face.sign;
+  if (applied !== prev) setCells(id, shiftSides(cellsOf(o, base), face.axis, sides, shift - prev * face.sign));
+  return applied;
+}
+
+/** Facce che si muovono con una faccia e quanto possono muoversi (per il tasto G). */
+export function faceMoveInfo(id: string, cell: number, face: BoxFace) {
+  const o = store.getState().objects.find(x => x.id === id);
+  if (!canExtrude(o)) return null;
+  const cells = cellsOf(o, BASE_SIZE[o.kind]);
+  if (!cells[cell]) return null;
+  return linkedSides(cells, cell, face);
 }
 
 /** Toglie una cella (estrusione annullata con Esc). */

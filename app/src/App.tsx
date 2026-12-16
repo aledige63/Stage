@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Engine } from './engine/Engine';
+import { currentEngine, Engine, type DirSide } from './engine/Engine';
 import { Panel, RightPanel } from './ui/Panel';
 import { Timeline } from './ui/Timeline';
 import { ProjectBar } from './ui/ProjectBar';
@@ -7,6 +7,8 @@ import { PhotoOverlay } from './ui/PhotoTool';
 import { SceneMenu } from './ui/SceneMenu';
 import { setState, useApp } from './store';
 import { useT, type TKey } from './i18n';
+
+const DIR_SIDES: DirSide[] = ['top', 'bottom', 'left', 'right', 'front', 'back'];
 
 export default function App() {
   const shotArea = useRef<HTMLDivElement>(null);
@@ -21,6 +23,8 @@ export default function App() {
   const lightBg = useApp(s => s.style.bg === 'chiaro');
   const t = useT();
   const notice = useApp(s => s.notice);
+  const faceEdit = useApp(s => s.faceEdit);
+  const lang = useApp(s => s.lang);
   const [shown, setShown] = useState<string | null>(null);
   // l'avviso resta qualche secondo dopo l'ultima volta che è stato richiesto
   useEffect(() => {
@@ -69,9 +73,26 @@ export default function App() {
             <footer className="hint">{t('shot.hint')}</footer>
           </section>
           <section className="view director">
-            <header>{t('dir.title')}</header>
+            <header className="dir-head">
+              {t('dir.title')}
+              <span className="dir-sides" role="group" aria-label={t('dirview.label')}>
+                {DIR_SIDES.map(side => (
+                  <button key={side} title={t(`dirview.${side}.title` as TKey)} onClick={() => currentEngine?.viewFrom(side)}>
+                    {t(`dirview.${side}` as TKey)}
+                  </button>
+                ))}
+              </span>
+            </header>
             <div className="dir-area" ref={dirArea}>
               <canvas ref={dirCanvas} />
+              {faceEdit && (
+                <div className="face-edit" role="status">
+                  <strong>{t(faceEdit.kind === 'extrude' ? 'faceedit.extrude' : 'faceedit.move', {
+                    v: faceEdit.typed !== null ? faceEdit.typed + '▏' : faceEdit.cm.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: faceEdit.kind === 'move' ? 'exceptZero' : 'auto' }),
+                  })}</strong>
+                  <span>{t('faceedit.hint')}</span>
+                </div>
+              )}
             </div>
             <footer className="hint">{t('dir.hint')}</footer>
           </section>

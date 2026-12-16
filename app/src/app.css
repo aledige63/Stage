@@ -174,6 +174,9 @@ kbd {
 .view.director { flex: 2; border-left: 1px solid var(--line); }
 .view header { padding: 10px 14px; font-weight: 600; font-size: 12px; border-bottom: 1px solid var(--line); }
 .view header span { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.view header.dir-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
+.view header .dir-sides { margin-left: auto; display: flex; gap: 3px; flex-wrap: wrap; }
+.view header .dir-sides button { padding: 2px 6px; font-size: 11px; font-weight: 400; }
 .hint { padding: 8px 14px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); }
 
 .shot-area {
@@ -431,6 +434,12 @@ fieldset.plain:disabled { opacity: .45; }
 .pose-actions { flex-wrap: wrap; margin-top: 8px; }
 
 /* avviso breve sopra la vista camera */
+.face-edit {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); max-width: calc(100% - 24px);
+  padding: 6px 10px; border-radius: 6px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--accent); font-size: 12px; line-height: 1.4; text-align: center; pointer-events: none;
+}
+.face-edit span { display: block; color: var(--muted); font-size: 11px; }
 .notice {
   position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); max-width: calc(100% - 32px);
   padding: 8px 12px; border-radius: 6px; background: var(--panel); color: var(--text);

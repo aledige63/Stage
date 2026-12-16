@@ -339,6 +339,8 @@ export interface AppState {
   speed: number;
   /** avviso breve sopra la vista camera (chiave di traduzione), con l'istante in cui è apparso */
   notice: { key: string; at: number } | null;
+  /** estrusione (E) o spostamento di una faccia (G) in corso nella vista regia: misura in cm e cifre scritte */
+  faceEdit: { kind: 'extrude' | 'move'; cm: number; typed: string | null } | null;
   objects: SceneObject[];
   /** gruppi di oggetti (i membri lo dicono con groupId) */
   groups: ObjectGroup[];
@@ -449,6 +451,7 @@ export const store = createStore<AppState>()(() => ({
   camera: DEFAULT_CAMERA,
   speed: 1,
   notice: null,
+  faceEdit: null,
   objects: [DEFAULT_MANNEQUIN],
   groups: [],
   selectedIds: [],

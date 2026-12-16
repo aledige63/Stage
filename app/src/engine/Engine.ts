@@ -15,9 +15,9 @@ import { samplePath } from './interpolation';
 import { handheldShake, type Shake } from './handheld';
 import { parseScene } from './blenderImport';
 import { continuousEuler } from './rotation';
-import { advance, bindTimelineShortcuts, canExtrude, extrudeObject, moveObject, moveObjects, pause, removeCell, setExtrudeDepth, setLock } from '../timeline';
+import { advance, bindTimelineShortcuts, canExtrude, extrudeObject, faceMoveInfo, moveFace, moveObject, moveObjects, pause, removeCell, setExtrudeDepth, setLock } from '../timeline';
 import { bindGroupShortcuts, clickObject, enterObject, openSceneMenu, selectionIds } from '../groups';
-import { cellAt, cellsOf, faceFromNormal, type BoxFace } from './extrude';
+import { cellAt, cellsOf, faceFromNormal, type BoxFace, type CellSide } from './extrude';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { bodyPoseAt, cameraAt, currentPose, effectiveCamera, followMode, lockOffsetFor, objectAt, sampleCameraPath, sampleObjectPath, toBaseCamera } from './subjectMotion';
 import { bindHistoryShortcuts } from '../history';
@@ -47,6 +47,14 @@ export interface EngineElements {
 
 /** Engine attivo, usato dall'export per disegnare i fotogrammi. */
 export let currentEngine: Engine | null = null;
+
+/** Lati da cui guardare la scena nella vista regia. */
+export type DirSide = 'top' | 'bottom' | 'left' | 'right' | 'front' | 'back';
+const SIDE_DIRS: Record<DirSide, [number, number, number]> = {
+  top: [0, 1, 0], bottom: [0, -1, 0], left: [-1, 0, 0], right: [1, 0, 0], front: [0, 0, 1], back: [0, 0, -1],
+};
+/** limite della vista regia: di base non si scende sotto il pavimento */
+const DIR_MAX_POLAR = Math.PI / 2 - 0.02;
 
 export interface FrameRenderer {
   canvas: HTMLCanvasElement;
@@ -192,7 +200,17 @@ export class Engine {
    * Estrusione in corso (E): la cella nuova segue il mouse lungo la normale della faccia finché un clic o
    * Invio la conferma (Esc o il destro la annullano). Punto e direzione nel mondo, profondità in metri.
    */
-  private extruding: { id: string; cell: number; face: BoxFace; origin: THREE.Vector3; dir: THREE.Vector3; t0: number; depth0: number; scale: number } | null = null;
+  private extruding: {
+    kind: 'extrude' | 'move'; id: string; cell: number; face: BoxFace; origin: THREE.Vector3; dir: THREE.Vector3; t0: number;
+    /** misura di partenza in metri: profondità della parte nuova (E) o 0 (G) */
+    value0: number;
+    /** scala dell'oggetto lungo l'asse della faccia (metri per unità del blocco di base) */
+    scale: number;
+    /** G: facce che si muovono insieme, spostamento ammesso e ultimo applicato (unità del blocco) */
+    sides?: CellSide[]; range?: { lo: number; hi: number }; applied: number;
+    /** cifre scritte con la tastiera (cm), al posto del mouse */
+    typed: string | null;
+  } | null = null;
   private faceMark = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1),
     new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
@@ -228,7 +246,7 @@ export class Engine {
     this.orbitControls = new OrbitControls(this.dirCam, els.dirCanvas);
     this.orbitControls.target.set(0, 0.8, 0);
     this.orbitControls.enableDamping = true;
-    this.orbitControls.maxPolarAngle = Math.PI / 2 - 0.02;
+    this.orbitControls.maxPolarAngle = DIR_MAX_POLAR;
 
     this.gizmo = new TransformControls(this.dirCam, els.dirCanvas);
     this.gizmo.setSize(0.8);
@@ -328,6 +346,23 @@ export class Engine {
     currentEngine = this;
     // solo in sviluppo, per i controlli dalla console
     if (import.meta.env.DEV) Object.assign((window as unknown as { stage?: object }).stage ?? {}, { engine: this });
+  }
+
+  /**
+   * Vista regia da un lato della scena (sopra, sotto, sinistra, destra, davanti, dietro): stesso punto
+   * guardato e stessa distanza. Da sotto si può guardare oltre il pavimento finché non si sceglie un
+   * altro lato.
+   */
+  viewFrom(side: DirSide) {
+    const c = this.orbitControls;
+    const dist = Math.max(0.5, this.dirCam.position.distanceTo(c.target));
+    const d = new THREE.Vector3(...SIDE_DIRS[side]);
+    // dall'alto e dal basso un filo inclinati verso il davanti: la vista resta orientata (niente capovolte)
+    if (side === 'top' || side === 'bottom') d.z = 1e-3;
+    c.maxPolarAngle = side === 'bottom' ? Math.PI : DIR_MAX_POLAR;
+    this.dirCam.position.copy(c.target).addScaledVector(d.normalize(), dist);
+    this.dirCam.lookAt(c.target);
+    c.update();
   }
 
   dispose() {
@@ -964,20 +999,48 @@ export class Engine {
       if (den < 1e-6) return x0.t0;
       return (b * w.dot(r.direction) - w.dot(x0.dir)) / den;
     };
+    /** misura dell'operazione in corso (metri): estrusione = profondità, G = spostamento */
+    const applyEdit = (value: number) => {
+      const x0 = this.extruding;
+      if (!x0) return;
+      if (x0.kind === 'extrude') {
+        const d = Math.max(0.001, value);
+        setExtrudeDepth(x0.id, x0.cell, x0.face, d / x0.scale);
+        setState({ faceEdit: { kind: 'extrude', cm: d * 100, typed: x0.typed } });
+      } else {
+        x0.applied = moveFace(x0.id, x0.sides!, x0.face, x0.range!, value / x0.scale, x0.applied);
+        setState({ faceEdit: { kind: 'move', cm: x0.applied * x0.scale * 100, typed: x0.typed } });
+      }
+    };
     const endExtrusion = (cancel: boolean) => {
       const x0 = this.extruding;
       if (!x0) return;
+      if (cancel && x0.kind === 'move') applyEdit(0);
       this.extruding = null;
-      if (cancel) removeCell(x0.id, x0.cell);
+      setState({ faceEdit: null });
+      if (cancel && x0.kind === 'extrude') removeCell(x0.id, x0.cell);
+    };
+    /** inizio di un'operazione su una faccia: la misura segue il mouse lungo la normale */
+    const startEdit = (kind: 'extrude' | 'move', f: NonNullable<ReturnType<typeof faceAt>>, cell: number, value0: number, extra: Partial<NonNullable<Engine['extruding']>> = {}) => {
+      const node = this.nodes.get(f.id);
+      if (!node || !hover) return;
+      const dir = new THREE.Vector3(f.face.axis === 0 ? 1 : 0, f.face.axis === 1 ? 1 : 0, f.face.axis === 2 ? 1 : 0)
+        .multiplyScalar(f.face.sign).applyQuaternion(node.getWorldQuaternion(new THREE.Quaternion())).normalize();
+      const scale = Math.abs(node.getWorldScale(new THREE.Vector3()).getComponent(f.face.axis)) || 1;
+      this.extruding = { kind, id: f.id, cell, face: f.face, origin: f.point, dir, t0: 0, value0: value0 * scale, scale, applied: 0, typed: null, ...extra };
+      this.extruding.t0 = alongExtrusion(hover.x, hover.y);
+      this.hoverFace = null;
+      applyEdit(this.extruding.value0);
     };
     canvas.addEventListener('pointermove', e => {
       hover = { x: e.clientX, y: e.clientY };
       const x0 = this.extruding;
       if (x0) {
-        // la profondità segue il mouse lungo la normale (Shift: piano)
-        const k = e.shiftKey ? FINE_GIZMO : 1;
-        const depth = x0.depth0 + (alongExtrusion(e.clientX, e.clientY) - x0.t0) * k;
-        setExtrudeDepth(x0.id, x0.cell, x0.face, depth / x0.scale);
+        // la misura segue il mouse lungo la normale (Shift: piano); con le cifre scritte il mouse non conta
+        if (x0.typed === null) {
+          const k = e.shiftKey ? FINE_GIZMO : 1;
+          applyEdit(x0.value0 + (alongExtrusion(e.clientX, e.clientY) - x0.t0) * k);
+        }
         this.hoverFace = null;
         return;
       }
@@ -987,7 +1050,8 @@ export class Engine {
     }, { signal });
     canvas.addEventListener('pointerleave', () => { hover = null; this.hoverFace = null; }, { signal });
 
-    // durante l'estrusione: clic sinistro o Invio confermano, destro o Esc annullano (il clic non seleziona)
+    // durante l'operazione: clic sinistro o Invio confermano, destro o Esc annullano (il clic non seleziona);
+    // le cifre (virgola, meno, Backspace) scrivono la misura in cm
     canvas.addEventListener('pointerdown', e => {
       if (!this.extruding) return;
       e.preventDefault();
@@ -997,38 +1061,56 @@ export class Engine {
       swallowUp = true;
     }, { capture: true, signal });
     window.addEventListener('keydown', e => {
-      if (!this.extruding) return;
-      if (e.key === 'Enter' || e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
+      const x0 = this.extruding;
+      if (!x0) return;
+      const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+      if (e.key === 'Enter' || e.key === 'NumpadEnter' || e.key === 'Escape') {
+        stop();
         endExtrusion(e.key === 'Escape');
+        return;
       }
+      let typed = x0.typed ?? '';
+      if (/^[0-9]$/.test(e.key)) typed += e.key;
+      else if ((e.key === ',' || e.key === '.') && !/[.,]/.test(typed)) typed += ',';
+      else if (e.key === '-' && x0.kind === 'move') typed = typed.startsWith('-') ? typed.slice(1) : '-' + typed;
+      else if (e.key === 'Backspace') typed = typed.slice(0, -1);
+      else return;
+      stop();
+      x0.typed = typed;
+      const cm = Number(typed.replace(',', '.'));
+      if (typed === '' || typed === '-' || !Number.isFinite(cm)) {
+        // niente cifre: si torna al mouse
+        x0.typed = typed === '' ? null : typed;
+        if (typed === '') applyEdit(x0.value0);
+        else setState({ faceEdit: { kind: x0.kind, cm: 0, typed } });
+        return;
+      }
+      applyEdit(cm / 100);
     }, { capture: true, signal });
 
     // E: estrude la faccia sotto il puntatore dentro lo stesso blocco e la si tira col mouse;
-    // Ctrl+E (o Shift+E): un blocco nuovo, a sé, attaccato alla faccia
+    // Ctrl+E (o Shift+E): un blocco nuovo, a sé, attaccato alla faccia.
+    // G: sposta la faccia sotto il puntatore (con quelle attaccate) per allungare o accorciare la parte
     window.addEventListener('keydown', e => {
-      if (e.code !== 'KeyE' || e.repeat || e.altKey || !hover || this.extruding) return;
+      if ((e.code !== 'KeyE' && e.code !== 'KeyG') || e.repeat || e.altKey || !hover || this.extruding) return;
+      if (e.code === 'KeyG' && (e.ctrlKey || e.metaKey || e.shiftKey)) return;
       const el = e.target as Element | null;
       if (el?.closest?.('input, textarea, select, .shot-area')) return;
       const f = faceAt(hover.x, hover.y);
       if (!f) {
-        flashNotice('notice.extrudeHover');
+        flashNotice(e.code === 'KeyG' ? 'notice.faceMoveHover' : 'notice.extrudeHover');
         return;
       }
       e.preventDefault();
+      if (e.code === 'KeyG') {
+        const info = faceMoveInfo(f.id, f.cell, f.face);
+        if (info) startEdit('move', f, f.cell, 0, { sides: info.sides, range: { lo: info.lo, hi: info.hi } });
+        return;
+      }
       const detached = e.ctrlKey || e.metaKey || e.shiftKey;
       const added = extrudeObject(f.id, f.face, detached, f.cell);
       this.hoverFace = null;
-      if (!added) return;
-      const node = this.nodes.get(f.id);
-      if (!node) return;
-      const dir = new THREE.Vector3(f.face.axis === 0 ? 1 : 0, f.face.axis === 1 ? 1 : 0, f.face.axis === 2 ? 1 : 0)
-        .multiplyScalar(f.face.sign).applyQuaternion(node.getWorldQuaternion(new THREE.Quaternion())).normalize();
-      const scale = Math.abs(node.getWorldScale(new THREE.Vector3()).getComponent(f.face.axis)) || 1;
-      this.extruding = { id: f.id, cell: added.cell, face: f.face, origin: f.point, dir, t0: 0, depth0: added.depth * scale, scale };
-      this.extruding.t0 = alongExtrusion(hover.x, hover.y);
-      flashNotice('notice.extrudeDrag');
+      if (added) startEdit('extrude', f, added.cell, added.depth);
     }, { signal });
 
     canvas.addEventListener('pointerdown', e => {

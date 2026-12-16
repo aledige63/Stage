@@ -72,6 +72,62 @@ export function extrudeCell(cell: BoxCell, face: BoxFace, depth: number): BoxCel
   return { min, max };
 }
 
+/** Un lato di una cella: indice della cella e quale dei due piani lungo l'asse (max o min). */
+export interface CellSide {
+  cell: number;
+  max: boolean;
+}
+
+/**
+ * Facce che si spostano insieme a una faccia (come i vertici condivisi in un programma 3D): tutte le
+ * facce delle celle sullo stesso piano, di qualunque verso, che toccano la faccia scelta o una faccia già
+ * presa. Così, spostando il retro di un pezzo, si sposta anche il retro di quello montato sopra, e
+ * alzando il piano di un pezzo si alza anche la base di quello che ci poggia sopra.
+ * Restituisce anche lo spostamento ammesso lungo l'asse (ogni cella resta spessa almeno `minThick`).
+ */
+export function linkedSides(cells: BoxCell[], cell: number, face: BoxFace, minThick = 1e-3): { sides: CellSide[]; lo: number; hi: number } {
+  const i = face.axis;
+  const others = [0, 1, 2].filter(j => j !== i);
+  const plane = face.sign > 0 ? cells[cell].max[i] : cells[cell].min[i];
+  const tol = 1e-6 * (1 + Math.abs(plane));
+  const all: CellSide[] = [];
+  cells.forEach((c, k) => {
+    if (Math.abs(c.max[i] - plane) <= tol) all.push({ cell: k, max: true });
+    if (Math.abs(c.min[i] - plane) <= tol) all.push({ cell: k, max: false });
+  });
+  const touch = (a: BoxCell, b: BoxCell) => others.every(j => a.min[j] <= b.max[j] + 1e-6 && b.min[j] <= a.max[j] + 1e-6);
+  const sides: CellSide[] = [{ cell, max: face.sign > 0 }];
+  let grown = true;
+  while (grown) {
+    grown = false;
+    for (const sd of all) {
+      if (sides.some(x => x.cell === sd.cell && x.max === sd.max)) continue;
+      if (sides.some(x => touch(cells[x.cell], cells[sd.cell]))) { sides.push(sd); grown = true; }
+    }
+  }
+  let lo = -Infinity;
+  let hi = Infinity;
+  for (const sd of sides) {
+    const c = cells[sd.cell];
+    const room = c.max[i] - c.min[i] - minThick;
+    if (sd.max) lo = Math.max(lo, -room);
+    else hi = Math.min(hi, room);
+  }
+  return { sides, lo, hi };
+}
+
+/** Celle con alcuni lati spostati di `shift` lungo l'asse. */
+export function shiftSides(cells: BoxCell[], axis: 0 | 1 | 2, sides: CellSide[], shift: number): BoxCell[] {
+  return cells.map((c, k) => {
+    const mine = sides.filter(sd => sd.cell === k);
+    if (!mine.length) return c;
+    const min = [...c.min] as Vec3;
+    const max = [...c.max] as Vec3;
+    for (const sd of mine) (sd.max ? max : min)[axis] += shift;
+    return { min, max };
+  });
+}
+
 /** Centro dell'ingombro delle celle. */
 export function cellsCenter(cells: BoxCell[]): Vec3 {
   const c: Vec3 = [0, 0, 0];
