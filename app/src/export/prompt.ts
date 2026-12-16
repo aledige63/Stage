@@ -2,7 +2,7 @@ import { groupInfo, ownerOf, removedParts, semanticState } from './semantic';
 import * as THREE from 'three';
 import { applyToCamera } from '../engine/cameraOps';
 import { panDelta } from '../engine/interpolation';
-import { isMannequin, objectHeight, objectSize, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type ObjectRole, type SceneObject, type StyleState, type Vec3 } from '../store';
+import { cellsSize, isMannequin, objectHeight, objectSize, subjectHeight, subjectObject, type AppState, type CameraState, type ColorId, type Easing, type Keyframe, type ObjectKey, type ObjectKind, type ObjectRole, type SceneObject, type StyleState, type Vec3 } from '../store';
 import { describePose, poseMatters, postureChange, postureOf, type Posture } from '../engine/poseText';
 import { framePresence } from './presence';
 import { at, cameraSegmentFacts, cameraStillFact, figureFact, finalCameraFacts, objectFact, openingCameraFacts, shotFacts, span, unmodeled, whole, type FactSpec, type FactTopic, type TextSegment } from './semanticMap';
@@ -475,14 +475,21 @@ export function subjectInfo(s: AppState, t: number): Subject | null {
 
 const probeCam = new THREE.PerspectiveCamera();
 
+/** Misure di un solido per le sonde dell'inquadratura: la scala, o l'ingombro della forma modellata. */
+const solidDims = (o: SceneObject, scale: Vec3): Vec3 => {
+  if (!o.cells?.length) return scale;
+  const d = cellsSize(o.cells);
+  return [d[0] * Math.abs(scale[0]), d[1] * Math.abs(scale[1]), d[2] * Math.abs(scale[2])];
+};
+
 /** Punti di controllo di un oggetto: piedi, centro e testa, un po' a destra e a sinistra. */
 function probePoints(o: SceneObject, t: number): THREE.Vector3[] {
   const pose = objectAt(o, t);
   const base = v(pose.pos);
-  const h = isMannequin(o) ? objectHeight(o) : Math.max(0.2, pose.scale[1]);
+  const h = isMannequin(o) ? objectHeight(o) : Math.max(0.2, solidDims(o, pose.scale)[1]);
   // i solidi hanno l'origine al centro, i manichini ai piedi
   const y0 = isMannequin(o) ? 0 : -h / 2;
-  const half = isMannequin(o) ? 0.2 : Math.max(pose.scale[0], pose.scale[2]) / 2;
+  const half = isMannequin(o) ? 0.2 : Math.max(solidDims(o, pose.scale)[0], solidDims(o, pose.scale)[2]) / 2;
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(probeCam.quaternion).setY(0).normalize().multiplyScalar(half);
   const out: THREE.Vector3[] = [];
   // i punti del manichino seguono la posa (piedi, bacino, testa dove sono davvero)
@@ -507,8 +514,8 @@ export function sideCutOf(s: AppState, o: SceneObject, t: number, aspect: number
   // punti del corpo (con la posa) o della forma, a più altezze e larghezze: conta solo chi esce di
   // lato restando nella fascia verticale del fotogramma (un taglio in basso non è un taglio laterale)
   const pose = objectAt(o, t);
-  const h = isMannequin(o) ? objectHeight(o) : Math.max(0.2, pose.scale[1]);
-  const half = isMannequin(o) ? 0.25 * h / 1.8 : Math.max(pose.scale[0], pose.scale[2]) / 2;
+  const h = isMannequin(o) ? objectHeight(o) : Math.max(0.2, solidDims(o, pose.scale)[1]);
+  const half = isMannequin(o) ? 0.25 * h / 1.8 : Math.max(solidDims(o, pose.scale)[0], solidDims(o, pose.scale)[2]) / 2;
   const local: Vec3[] = [];
   for (let k = 0; k <= 1.0001; k += 0.05) for (const x of [-half, 0, half]) local.push([x, isMannequin(o) ? h * k : -h / 2 + h * k, 0]);
   const world = isMannequin(o) ? bodyWorld(o, t, local) : local.map(p => new THREE.Vector3(...p).add(v(pose.pos)));
@@ -584,7 +591,7 @@ export function frameCrop(o: SceneObject, c: CameraState, t: number, aspect: num
   applyToCamera(probeCam, c, aspect);
   probeCam.updateMatrixWorld();
   const pose = objectAt(o, t);
-  const h = isMannequin(o) ? objectHeight(o) : Math.max(0.2, pose.scale[1]);
+  const h = isMannequin(o) ? objectHeight(o) : Math.max(0.2, solidDims(o, pose.scale)[1]);
   const y0 = isMannequin(o) ? 0 : -h / 2;
   let low = Infinity;
   let high = -Infinity;

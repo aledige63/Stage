@@ -57,6 +57,12 @@ export interface ObjectKey extends ObjectPose {
 
 export type ObjectRole = 'subject' | 'prop' | 'helper';
 
+/** Una cella della forma di un blocco modellato: angoli minimo e massimo nel sistema dell'oggetto. */
+export interface BoxCell {
+  min: Vec3;
+  max: Vec3;
+}
+
 /** Gruppo di oggetti: si seleziona con un clic su un membro e si sposta tutto insieme. */
 export interface ObjectGroup {
   id: string;
@@ -76,6 +82,8 @@ export interface SceneMenuTarget {
   objectId?: string;
   /** faccia del blocco cliccata (per estrudere) */
   face?: { axis: 0 | 1 | 2; sign: 1 | -1 };
+  /** cella del blocco modellato a cui appartiene la faccia */
+  cell?: number;
   /** punto del pavimento sotto il clic (per aggiungere lì un oggetto) */
   floor?: Vec3;
 }
@@ -103,6 +111,12 @@ export interface SceneObject extends ObjectPose {
    * - 'helper': solo riferimento, non va riprodotto
    */
   role?: ObjectRole;
+  /**
+   * Cubi e pannelli modellati con l'estrusione: la forma è l'unione di queste celle (scatole nel sistema
+   * dell'oggetto, in unità del blocco di base, prima della scala). L'ingombro resta centrato sull'origine.
+   * Assente = il blocco di base.
+   */
+  cells?: BoxCell[];
   /** timeline propria; senza keyframe valgono pos, rot e scale */
   keys?: ObjectKey[];
   /** non proietta ombra (assente = la proietta) */
@@ -363,7 +377,15 @@ const BASE_HEIGHT: Record<PrimitiveKind, number> = { cubo: 1, sfera: 1, cilindro
 export function objectHeight(o: SceneObject) {
   if (o.kind === 'manichino') return o.height ?? MANNEQUIN_HEIGHT;
   if (o.kind === 'importato') return MANNEQUIN_HEIGHT;
+  if (o.cells?.length) return cellsSize(o.cells)[1] * Math.abs(o.scale[1]);
   return BASE_HEIGHT[o.kind] * Math.abs(o.scale[1]);
+}
+
+/** Ingombro delle celle lungo gli assi dell'oggetto (unità del blocco di base). */
+export function cellsSize(cells: BoxCell[]): Vec3 {
+  const d: Vec3 = [0, 0, 0];
+  for (let i = 0; i < 3; i++) d[i] = Math.max(...cells.map(c => c.max[i])) - Math.min(...cells.map(c => c.min[i]));
+  return d;
 }
 
 /** Ingombro degli oggetti importati a scala 1 (asse x, y, z), per id; lo riempie la lettura del file. */
@@ -372,7 +394,7 @@ export const BASE_SIZE: Record<PrimitiveKind, Vec3> = { cubo: [1, 1, 1], sfera: 
 
 /** Dimensioni in metri lungo gli assi dell'oggetto (x, y, z); null per i manichini o se non note. */
 export function objectSize(o: SceneObject, scale: Vec3 = o.scale): Vec3 | null {
-  const base = o.kind === 'manichino' ? null : o.kind === 'importato' ? importedBaseSize.get(o.id) : BASE_SIZE[o.kind];
+  const base = o.kind === 'manichino' ? null : o.kind === 'importato' ? importedBaseSize.get(o.id) : o.cells?.length ? cellsSize(o.cells) : BASE_SIZE[o.kind];
   return base ? [base[0] * Math.abs(scale[0]), base[1] * Math.abs(scale[1]), base[2] * Math.abs(scale[2])] : null;
 }
 

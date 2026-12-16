@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { BASE_SIZE, CAMERA_SEL, DEFAULT_LIGHT, colorCss, flashNotice, isCameraSel, MANNEQUIN_HEIGHT, objectHeight, objectSize, store, setState, TARGET_SEL, type AppState, type CameraState, type ObjectPose, type ObjectKind, type StyleState, type Vec3 } from '../store';
+import { BASE_SIZE, type BoxCell, CAMERA_SEL, DEFAULT_LIGHT, colorCss, flashNotice, isCameraSel, MANNEQUIN_HEIGHT, objectHeight, objectSize, store, setState, TARGET_SEL, type AppState, type CameraState, type ObjectPose, type ObjectKind, type StyleState, type Vec3 } from '../store';
 import {
   applyToCamera, aspectValue, cameraQuaternion, crane, distance, dolly, dollyBlocked, moveCameraTo, orbit, pan, pedestal, roll, rollCameraTo, rotateCameraTo, step, tilt,
   truck, zoom,
@@ -15,9 +15,10 @@ import { samplePath } from './interpolation';
 import { handheldShake, type Shake } from './handheld';
 import { parseScene } from './blenderImport';
 import { continuousEuler } from './rotation';
-import { advance, bindTimelineShortcuts, canExtrude, extrudeObject, moveObject, moveObjects, pause, setLock } from '../timeline';
+import { advance, bindTimelineShortcuts, canExtrude, extrudeObject, moveObject, moveObjects, pause, removeCell, setExtrudeDepth, setLock } from '../timeline';
 import { bindGroupShortcuts, clickObject, enterObject, openSceneMenu, selectionIds } from '../groups';
-import { faceFromNormal, type BoxFace } from './extrude';
+import { cellAt, cellsOf, faceFromNormal, type BoxFace } from './extrude';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { bodyPoseAt, cameraAt, currentPose, effectiveCamera, followMode, lockOffsetFor, objectAt, sampleCameraPath, sampleObjectPath, toBaseCamera } from './subjectMotion';
 import { bindHistoryShortcuts } from '../history';
 
@@ -74,6 +75,27 @@ function makePrimitive(kind: Exclude<ObjectKind, 'manichino' | 'importato'>): TH
   const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.8 }));
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
+}
+
+/** Forma di un blocco modellato: una scatola per cella, nel sistema dell'oggetto. */
+function cellsGeometry(cells: BoxCell[]): THREE.BufferGeometry {
+  const parts = cells.map(c => new THREE.BoxGeometry(c.max[0] - c.min[0], c.max[1] - c.min[1], c.max[2] - c.min[2])
+    .translate((c.max[0] + c.min[0]) / 2, (c.max[1] + c.min[1]) / 2, (c.max[2] + c.min[2]) / 2));
+  const geo = mergeGeometries(parts) ?? parts[0];
+  for (const p of parts) if (p !== geo) p.dispose();
+  return geo;
+}
+
+/** Spigoli di un blocco modellato: i 12 di ogni cella, così resta lo spigolo dove si è estruso. */
+function cellsEdges(cells: BoxCell[]): THREE.BufferGeometry {
+  const pts: number[] = [];
+  for (const c of cells) {
+    const v = (x: number, y: number, z: number) => [x ? c.max[0] : c.min[0], y ? c.max[1] : c.min[1], z ? c.max[2] : c.min[2]];
+    for (const [a, b] of [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]) {
+      pts.push(...v(a & 4, a & 2, a & 1), ...v(b & 4, b & 2, b & 1));
+    }
+  }
+  return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
 }
 
 function disposeTree(root: THREE.Object3D) {
@@ -165,7 +187,12 @@ export class Engine {
   private outlinePairs: { line: THREE.LineSegments; mesh: THREE.Object3D }[] = [];
   private outlineKey = '';
   /** faccia di un blocco selezionato sotto il puntatore: si illumina (quella che E estruderebbe) */
-  private hoverFace: { id: string; face: BoxFace } | null = null;
+  private hoverFace: { id: string; face: BoxFace; cell: number } | null = null;
+  /**
+   * Estrusione in corso (E): la cella nuova segue il mouse lungo la normale della faccia finché un clic o
+   * Invio la conferma (Esc o il destro la annullano). Punto e direzione nel mondo, profondità in metri.
+   */
+  private extruding: { id: string; cell: number; face: BoxFace; origin: THREE.Vector3; dir: THREE.Vector3; t0: number; depth0: number; scale: number } | null = null;
   private faceMark = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1),
     new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
@@ -469,6 +496,18 @@ export class Engine {
         node.userData.kind = o.kind;
         this.nodes.set(o.id, node);
       }
+      if (o.kind === 'cubo' || o.kind === 'pannello') {
+        // forma modellata: si ricostruisce solo quando cambiano le celle
+        const key = o.cells?.length ? JSON.stringify(o.cells) : '';
+        if (node.userData.cellsKey !== (key || undefined) && (key || node.userData.cellsKey)) {
+          const mesh = node as THREE.Mesh;
+          mesh.geometry.dispose();
+          (node.userData.edges as THREE.BufferGeometry | undefined)?.dispose();
+          mesh.geometry = key ? cellsGeometry(o.cells!) : makePrimitive(o.kind).geometry;
+          node.userData.edges = key ? cellsEdges(o.cells!) : undefined;
+          node.userData.cellsKey = key || undefined;
+        }
+      }
       node.visible = !o.hidden;
       const color = colorCss(o);
       if (o.kind === 'manichino') (node.userData.mat as THREE.MeshStandardMaterial).color.set(color);
@@ -567,7 +606,7 @@ export class Engine {
     const soft = new Set<string>();
     if (cur?.groupId) for (const o of s.objects) if (o.groupId === cur.groupId && !sel.includes(o.id)) soft.add(o.id);
     // si ricostruiscono solo se cambia cosa evidenziare (non a ogni movimento del gizmo)
-    const key = [...sel, '|', ...soft, '|', ...[...sel, ...soft].map(id => (this.nodes.get(id)?.visible ? 1 : 0))].join(',');
+    const key = [...sel, '|', ...soft, '|', ...[...sel, ...soft].map(id => (this.nodes.get(id)?.visible ? 1 : 0) + (this.nodes.get(id)?.userData.cellsKey ?? ''))].join(',');
     if (key === this.outlineKey) return;
     this.outlineKey = key;
     for (const { line } of this.outlinePairs) {
@@ -583,8 +622,9 @@ export class Engine {
       node.traverse(m => {
         const mesh = m as THREE.Mesh;
         if (!mesh.isMesh || !mesh.geometry) return;
+        const edges = mesh.userData.edges as THREE.BufferGeometry | undefined;
         const line = new THREE.LineSegments(
-          new THREE.EdgesGeometry(mesh.geometry, 30),
+          edges ? edges.clone() : new THREE.EdgesGeometry(mesh.geometry, 30),
           new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }),
         );
         line.matrixAutoUpdate = false;
@@ -606,10 +646,16 @@ export class Engine {
       this.faceMark.visible = false;
       return;
     }
-    const base = BASE_SIZE[kind];
+    const o = store.getState().objects.find(x => x.id === f.id);
+    const c = o ? cellsOf(o, BASE_SIZE[kind])[f.cell] : undefined;
+    if (!c) {
+      this.faceMark.visible = false;
+      return;
+    }
+    const base = c.max.map((v, j) => v - c.min[j]) as Vec3;
     const i = f.face.axis;
-    const pos = new THREE.Vector3();
-    pos.setComponent(i, (f.face.sign * base[i]) / 2);
+    const pos = new THREE.Vector3((c.max[0] + c.min[0]) / 2, (c.max[1] + c.min[1]) / 2, (c.max[2] + c.min[2]) / 2);
+    pos.setComponent(i, f.face.sign > 0 ? c.max[i] : c.min[i]);
     // il piano (normale +Z) girato sull'asse della faccia, grande quanto la faccia
     const q = new THREE.Quaternion();
     let size: [number, number] = [base[0], base[1]];
@@ -884,6 +930,8 @@ export class Engine {
     let down: { x: number; y: number; onGizmo: boolean } | null = null;
     /** ultima posizione del puntatore sulla vista regia (per il tasto E) */
     let hover: { x: number; y: number } | null = null;
+    /** il rilascio del clic che ha confermato un'estrusione non seleziona niente */
+    let swallowUp = false;
     /** faccia di un blocco sotto il puntatore, o null */
     const faceAt = (x: number, y: number) => {
       const rect = canvas.getBoundingClientRect();
@@ -897,19 +945,70 @@ export class Engine {
       // normale della faccia colpita, riportata nel sistema dell'oggetto
       const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
         .applyQuaternion(node.getWorldQuaternion(new THREE.Quaternion()).invert());
-      return { id: o.id, face: faceFromNormal(n) };
+      const face = faceFromNormal(n);
+      // cella colpita: punto nel sistema dell'oggetto (unità del blocco di base)
+      const local = node.worldToLocal(hit.point.clone()).toArray() as Vec3;
+      const cell = Math.max(0, cellAt(cellsOf(o, BASE_SIZE[o.kind]), local, face));
+      return { id: o.id, face, cell, point: hit.point.clone() };
+    };
+    /** parametro lungo la retta dell'estrusione del punto più vicino al raggio del mouse */
+    const alongExtrusion = (x: number, y: number) => {
+      const x0 = this.extruding;
+      if (!x0) return 0;
+      const rect = canvas.getBoundingClientRect();
+      raycaster.setFromCamera(new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1), this.dirCam);
+      const r = raycaster.ray;
+      const w = x0.origin.clone().sub(r.origin);
+      const b = x0.dir.dot(r.direction);
+      const den = 1 - b * b;
+      if (den < 1e-6) return x0.t0;
+      return (b * w.dot(r.direction) - w.dot(x0.dir)) / den;
+    };
+    const endExtrusion = (cancel: boolean) => {
+      const x0 = this.extruding;
+      if (!x0) return;
+      this.extruding = null;
+      if (cancel) removeCell(x0.id, x0.cell);
     };
     canvas.addEventListener('pointermove', e => {
       hover = { x: e.clientX, y: e.clientY };
+      const x0 = this.extruding;
+      if (x0) {
+        // la profondità segue il mouse lungo la normale (Shift: piano)
+        const k = e.shiftKey ? FINE_GIZMO : 1;
+        const depth = x0.depth0 + (alongExtrusion(e.clientX, e.clientY) - x0.t0) * k;
+        setExtrudeDepth(x0.id, x0.cell, x0.face, depth / x0.scale);
+        this.hoverFace = null;
+        return;
+      }
       // faccia illuminata: solo sui blocchi selezionati (o nel gruppo selezionato), e non mentre si trascina
       const f = e.buttons ? null : faceAt(e.clientX, e.clientY);
       this.hoverFace = f && selectionIds(store.getState()).includes(f.id) ? f : null;
     }, { signal });
     canvas.addEventListener('pointerleave', () => { hover = null; this.hoverFace = null; }, { signal });
 
-    // E: estrude la faccia del blocco sotto il puntatore (il pezzo entra nel gruppo); Shift+E: pezzo staccato
+    // durante l'estrusione: clic sinistro o Invio confermano, destro o Esc annullano (il clic non seleziona)
+    canvas.addEventListener('pointerdown', e => {
+      if (!this.extruding) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      endExtrusion(e.button === 2);
+      down = null;
+      swallowUp = true;
+    }, { capture: true, signal });
     window.addEventListener('keydown', e => {
-      if (e.code !== 'KeyE' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !hover) return;
+      if (!this.extruding) return;
+      if (e.key === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        endExtrusion(e.key === 'Escape');
+      }
+    }, { capture: true, signal });
+
+    // E: estrude la faccia sotto il puntatore dentro lo stesso blocco e la si tira col mouse;
+    // Ctrl+E (o Shift+E): un blocco nuovo, a sé, attaccato alla faccia
+    window.addEventListener('keydown', e => {
+      if (e.code !== 'KeyE' || e.repeat || e.altKey || !hover || this.extruding) return;
       const el = e.target as Element | null;
       if (el?.closest?.('input, textarea, select, .shot-area')) return;
       const f = faceAt(hover.x, hover.y);
@@ -918,8 +1017,18 @@ export class Engine {
         return;
       }
       e.preventDefault();
-      extrudeObject(f.id, f.face, e.shiftKey);
+      const detached = e.ctrlKey || e.metaKey || e.shiftKey;
+      const added = extrudeObject(f.id, f.face, detached, f.cell);
       this.hoverFace = null;
+      if (!added) return;
+      const node = this.nodes.get(f.id);
+      if (!node) return;
+      const dir = new THREE.Vector3(f.face.axis === 0 ? 1 : 0, f.face.axis === 1 ? 1 : 0, f.face.axis === 2 ? 1 : 0)
+        .multiplyScalar(f.face.sign).applyQuaternion(node.getWorldQuaternion(new THREE.Quaternion())).normalize();
+      const scale = Math.abs(node.getWorldScale(new THREE.Vector3()).getComponent(f.face.axis)) || 1;
+      this.extruding = { id: f.id, cell: added.cell, face: f.face, origin: f.point, dir, t0: 0, depth0: added.depth * scale, scale };
+      this.extruding.t0 = alongExtrusion(hover.x, hover.y);
+      flashNotice('notice.extrudeDrag');
     }, { signal });
 
     canvas.addEventListener('pointerdown', e => {
@@ -938,9 +1047,10 @@ export class Engine {
         const floorHit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
         const floor = floorHit ? (floorHit.toArray() as Vec3) : undefined;
         const f = obj ? faceAt(e.clientX, e.clientY) : null;
-        openSceneMenu(e.clientX, e.clientY, obj?.userData.id as string | undefined, { face: f?.face, floor });
+        openSceneMenu(e.clientX, e.clientY, obj?.userData.id as string | undefined, { face: f?.face, cell: f?.cell, floor });
         return;
       }
+      if (swallowUp) { swallowUp = false; down = null; return; }
       if (!down || e.button !== 0) { down = null; return; }
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       // un clic fermo sopra una maniglia del gizmo vale come clic sulla scena (gli oggetti vicini

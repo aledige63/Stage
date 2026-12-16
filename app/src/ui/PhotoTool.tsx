@@ -4,6 +4,7 @@ import { aspectValue, FOCAL_MAX, FOCAL_MIN, pitchDegrees } from '../engine/camer
 import { clampVisible, frameToPhoto, lightFromShadow, photoToFrame, toVisible, visibleWindow, solvePhotoMatch, type LightMatchResult, type PhotoLine, type PhotoMatchResult, type PhotoPoint } from '../engine/photoMatch';
 import { toBaseCamera } from '../engine/subjectMotion';
 import { useT, type TKey } from '../i18n';
+import { NumInput } from './NumInput';
 
 // Foto dell'ambiente sotto la vista camera e strumento di allineamento con le linee di fuga.
 // La foto è solo un riferimento in Stage: non entra nel video guida, nelle immagini guida né nel
@@ -386,16 +387,18 @@ function setMode(mode: PhotoAlign['mode']) {
   patchAlign({ mode, ...(raw ? { lines: mode === '1vp' ? LINES_1VP : LINES_2VP } : fitted ? { lines: startHandles(mode, pa, fa).lines } : {}) });
 }
 
-/** Campo numerico positivo (metri o millimetri). */
-function MetersField({ label, value, onChange, step = 0.05 }: { label: string; value: number; onChange: (v: number) => void; step?: number }) {
+/**
+ * Campo numerico positivo. Si scrive liberamente (si può cancellare tutto, la virgola vale come punto);
+ * `scale` mostra il valore in un'altra unità: 100 = centimetri per un valore salvato in metri.
+ */
+function MetersField({ label, value, onChange, step = 0.05, scale = 1, digits = 2 }: {
+  label: string; value: number; onChange: (v: number) => void; step?: number; scale?: number; digits?: number;
+}) {
   return (
     <label className="num wide-num">
       <span>{label}</span>
-      <input type="number" min={step} step={step} value={value}
-        onChange={e => {
-          const v = Number(e.target.value);
-          if (v > 0) onChange(v);
-        }} />
+      <NumInput value={value * scale} step={step} min={step / 10} digits={digits} aria-label={label}
+        onChange={v => { if (v > 0) onChange(Number((v / scale).toFixed(6))); }} />
     </label>
   );
 }
@@ -474,10 +477,10 @@ export function PhotoPanel() {
                   </div>
                   {a.focalKind === 'rect' ? (
                     <>
-                      <MetersField label={t('photo.rectSide1')} value={a.rectSides[0]} onChange={v => patchAlign({ rectSides: [v, a.rectSides[1]] })} />
-                      <MetersField label={t('photo.rectSide2')} value={a.rectSides[1]} onChange={v => patchAlign({ rectSides: [a.rectSides[0], v] })} />
+                      <MetersField label={t('photo.rectSide1')} value={a.rectSides[0]} scale={100} step={1} digits={1} onChange={v => patchAlign({ rectSides: [v, a.rectSides[1]] })} />
+                      <MetersField label={t('photo.rectSide2')} value={a.rectSides[1]} scale={100} step={1} digits={1} onChange={v => patchAlign({ rectSides: [a.rectSides[0], v] })} />
                     </>
-                  ) : <MetersField label={t('photo.focalMm')} value={a.focalMm} step={1} onChange={v => patchAlign({ focalMm: v })} />}
+                  ) : <MetersField label={t('photo.focalMm')} value={a.focalMm} step={1} digits={1} onChange={v => patchAlign({ focalMm: v })} />}
                 </>
               )}
               <div className="seg">
@@ -485,6 +488,7 @@ export function PhotoPanel() {
                 <button className={a.scaleKind === 'height' ? 'on' : ''} onClick={() => patchAlign({ scaleKind: 'height' })}>{t('photo.scaleHeight')}</button>
               </div>
               <MetersField label={t(a.scaleKind === 'distance' ? 'photo.refMeters' : 'photo.heightMeters')} value={a.scaleKind === 'distance' ? a.refMeters : a.height}
+                {...(a.scaleKind === 'distance' ? { scale: 100, step: 1, digits: 1 } : {})}
                 onChange={v => patchAlign(a.scaleKind === 'distance' ? { refMeters: v } : { height: v })} />
               {result && (result.ok ? (
                 <p className="note">

@@ -5,11 +5,24 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 
 ## [Unreleased]
 
+### Changed
+- **Extrusion works like a 3D program**: **E** on a face of a cube or panel now grows the shape of
+  the same object: the new part follows the mouse along the face normal (Shift: slow), a click or Enter
+  confirms, Esc or right-click cancels. The object stays one, with its own name; an edge is kept where
+  the extrusion happened, and any face, also of a part already extruded, can be extruded again (for
+  example upwards from a part just extruded sideways). The shape is the same over the whole clip.
+  **Ctrl+E** (or Shift+E) makes a new, separate block attached to the face instead. In the Compiler
+  package the object keeps its overall size; the guide video shows the real shape.
+
 ### Fixed
 - **Photos that are not 16:9: every handle stays reachable**: a photo with a different shape is cropped to
   fill the frame, and the starting handles of the lines (and of the rectangle, scale and shadow) could
   fall in the cropped part, out of reach. They now start inside the visible part of the photo, **Put the
   lines back in the middle** puts them there too, and a handle dragged past the edge of the frame stops at it.
+- **Photo match fields can be typed freely**: the rectangle sides, the orange segment, the focal
+  length and the camera height can be cleared and rewritten (a comma works as a decimal point); before,
+  clearing the field put the old value straight back. The rectangle sides and the orange segment are now
+  in centimetres (projects keep storing metres, so saved projects open unchanged).
 
 ## [0.11.0] — 2026-12-15
 

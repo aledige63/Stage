@@ -109,8 +109,8 @@ function SceneMenuBody({ onClose }: { onClose: () => void }) {
       {target.face && canExtrude(clicked) && (
         <>
           <hr />
-          {item(t('sm.extrude'), () => extrudeObject(clicked.id, target.face!), { keys: 'E' })}
-          {item(t('sm.extrudeApart'), () => extrudeObject(clicked.id, target.face!, true), { keys: 'Shift+E' })}
+          {item(t('sm.extrude'), () => extrudeObject(clicked.id, target.face!, false, target.cell), { keys: 'E' })}
+          {item(t('sm.extrudeApart'), () => extrudeObject(clicked.id, target.face!, true, target.cell), { keys: 'Ctrl+E' })}
         </>
       )}
       <hr />

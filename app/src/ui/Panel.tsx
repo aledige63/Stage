@@ -362,7 +362,7 @@ function ObjectEditor({ obj }: { obj: SceneObject }) {
           <h3>{t('extrude.title')}</h3>
           <div className="seg grid2 small">
             {BOX_FACES.map(f => (
-              <button key={`${f.axis}${f.sign}`} onClick={e => extrudeObject(obj.id, f, e.shiftKey)}>
+              <button key={`${f.axis}${f.sign}`} onClick={e => extrudeObject(obj.id, f, e.ctrlKey || e.metaKey || e.shiftKey)}>
                 {t(`extrude.${'xyz'[f.axis]}${f.sign > 0 ? '+' : '-'}` as TKey)}
               </button>
             ))}

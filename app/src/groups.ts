@@ -240,7 +240,7 @@ export function deleteSelection() {
  * Clic destro su un oggetto: se non fa già parte della selezione lo seleziona (con le regole del clic
  * normale), poi apre il menu.
  */
-export function openSceneMenu(x: number, y: number, objectId?: string, extra: { face?: { axis: 0 | 1 | 2; sign: 1 | -1 }; floor?: Vec3 } = {}) {
+export function openSceneMenu(x: number, y: number, objectId?: string, extra: { face?: { axis: 0 | 1 | 2; sign: 1 | -1 }; cell?: number; floor?: Vec3 } = {}) {
   const s = store.getState();
   if (objectId && !selectionIds(s).includes(objectId)) clickObject(objectId);
   setState({ sceneMenu: { x, y, objectId, ...extra } });

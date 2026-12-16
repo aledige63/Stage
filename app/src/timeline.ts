@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import {
   BASE_SIZE, OBJECT_NAMES, setState, store, updateObject,
-  type AppState, type CameraState, type Easing, type Keyframe, type ObjectKey, type ObjectPose, type PathMode, type SceneObject, type TargetLock, type Vec3,
+  type AppState, type BoxCell, type CameraState, type Easing, type Keyframe, type ObjectKey, type ObjectPose, type PathMode, type SceneObject, type TargetLock, type Vec3,
 } from './store';
 import { panDelta } from './engine/interpolation';
 import { baseCameraAt, currentPose, effectiveCamera, posedSubjectScale, subjectAt, toBaseAt, toBaseCamera } from './engine/subjectMotion';
 import { pan } from './engine/cameraOps';
-import { extrudeBox, extrudeDepth, type BoxFace } from './engine/extrude';
+import { cellsCenter, cellsOf, detachedBox, extrudeCell, extrudeDepth, localToWorld, outerCell, shiftCells, type BoxFace } from './engine/extrude';
 
 export const DURATION_MIN = 2;
 export const DURATION_MAX = 15;
@@ -515,19 +515,52 @@ export const canExtrude = (o: SceneObject | undefined | null): o is SceneObject 
   !!o && (o.kind === 'cubo' || o.kind === 'pannello');
 
 /**
- * Estrude una faccia di un blocco: aggiunge un nuovo blocco attaccato alla faccia (stessa rotazione,
- * sezione, colore e ruolo), lo seleziona e mette il gizmo sulla scala da un lato, pronto da tirare.
- * Di base il pezzo nuovo entra nel gruppo del blocco di partenza (se non c'è, lo crea: la forma cresce
- * come un oggetto unico); con `detached` resta un oggetto a sé.
+ * Nuova forma di un blocco: le celle si riportano con l'ingombro al centro e l'oggetto si sposta di
+ * conseguenza (posa, keyframe, posa in sospeso), così nel mondo la forma resta dov'è.
  */
-export function extrudeObject(id: string, face: BoxFace, detached = false) {
+function setCells(id: string, cells: BoxCell[], extra: Partial<AppState> = {}) {
   const s = store.getState();
   const o = s.objects.find(x => x.id === id);
-  if (!canExtrude(o)) return;
+  if (!o) return;
+  const c = cellsCenter(cells);
+  const centred = shiftCells(cells, c);
+  const move = <T extends ObjectPose>(p: T): T => ({ ...p, pos: localToWorld(p, c) });
+  const pending = s.pendingPoses[id];
+  const single = centred.length === 1 && o.kind in BASE_SIZE
+    && centred[0].max.every((v, i) => Math.abs(v - BASE_SIZE[o.kind as 'cubo'][i] / 2) < 1e-9);
+  setState({
+    objects: s.objects.map(x => (x.id === id ? { ...move(x), cells: single ? undefined : centred, keys: x.keys?.map(move) } : x)),
+    pendingPoses: pending ? { ...s.pendingPoses, [id]: move(pending) } : s.pendingPoses,
+    ...extra,
+  });
+}
+
+/**
+ * Estrude una faccia di un blocco, come in un programma 3D.
+ * - Di base (E) la forma dello stesso oggetto cresce: si aggiunge una cella attaccata alla faccia della
+ *   cella `cell` (stessa sezione), con lo spigolo dove è avvenuta l'estrusione. L'oggetto resta uno solo,
+ *   con il suo nome; ogni faccia di ogni cella si può estrudere ancora. Vale per tutta la clip.
+ * - Con `detached` (Ctrl+E) si aggiunge invece un blocco nuovo, a sé, attaccato alla faccia.
+ * Senza `cell` si usa la cella più esterna in quella direzione (pulsanti del pannello).
+ * Restituisce la cella aggiunta e la sua profondità (unità del blocco di base), per poterla poi tirare.
+ */
+export function extrudeObject(id: string, face: BoxFace, detached = false, cell?: number): { cell: number; depth: number } | null {
+  const s = store.getState();
+  const o = s.objects.find(x => x.id === id);
+  if (!canExtrude(o)) return null;
   const pose = currentPose(s, o) ?? o;
   const base = BASE_SIZE[o.kind];
-  const depth = extrudeDepth(base[face.axis] * Math.abs(pose.scale[face.axis]));
-  const p = extrudeBox(pose, base, face, depth);
+  const cells = cellsOf(o, base);
+  const k = cell !== undefined && cells[cell] ? cell : outerCell(cells, face);
+  const src = cells[k];
+  // profondità di partenza: quella della cella lungo l'asse, al massimo 50 cm
+  const scaleI = Math.abs(pose.scale[face.axis]) || 1;
+  const depth = extrudeDepth((src.max[face.axis] - src.min[face.axis]) * scaleI) / scaleI;
+  if (!detached) {
+    setCells(o.id, [...cells, extrudeCell(src, face, depth)], { selectedId: o.id, selectedIds: [] });
+    return { cell: cells.length, depth };
+  }
+  const p = detachedBox(pose, base, src, face, depth);
   const n = s.objects.filter(x => x.kind === o.kind).length + 1;
   const obj: SceneObject = {
     id: `${o.kind}-${crypto.randomUUID().slice(0, 8)}`,
@@ -541,19 +574,32 @@ export function extrudeObject(id: string, face: BoxFace, detached = false) {
     role: o.role,
     noShadow: o.noShadow,
   };
-  let objects = [...s.objects, obj];
-  let groups = s.groups;
-  if (!detached) {
-    let gid = o.groupId;
-    if (!gid) {
-      gid = `grp-${crypto.randomUUID().slice(0, 8)}`;
-      // nuovo gruppo: prende il nome del blocco di partenza (un nome dato dall'utente), se ne ha uno
-      const given = o.label?.trim();
-      groups = [...groups, given ? { id: gid, name: given } : { id: gid, name: `Gruppo ${groups.length + 1}`, auto: true }];
-    }
-    objects = objects.map(x => (x.id === o.id || x.id === obj.id ? { ...x, groupId: gid } : x));
-  }
-  setState({ objects, groups, selectedId: obj.id, selectedIds: [], gizmo: 'scale', scaleFromSide: true });
+  setState({ objects: [...s.objects, obj], selectedId: obj.id, selectedIds: [], gizmo: 'scale', scaleFromSide: true });
+  return null;
+}
+
+/**
+ * Profondità di una cella estrusa (unità del blocco di base, minimo 1 mm), mentre la si tira: la faccia
+ * da cui è partita resta ferma.
+ */
+export function setExtrudeDepth(id: string, cell: number, face: BoxFace, depth: number) {
+  const o = store.getState().objects.find(x => x.id === id);
+  const c = o?.cells?.[cell];
+  if (!o || !c) return;
+  const d = Math.max(1e-3, depth);
+  const i = face.axis;
+  const min = [...c.min] as Vec3;
+  const max = [...c.max] as Vec3;
+  if (face.sign > 0) max[i] = min[i] + d;
+  else min[i] = max[i] - d;
+  setCells(id, o.cells!.map((x, k) => (k === cell ? { min, max } : x)));
+}
+
+/** Toglie una cella (estrusione annullata con Esc). */
+export function removeCell(id: string, cell: number) {
+  const o = store.getState().objects.find(x => x.id === id);
+  if (!o?.cells?.[cell]) return;
+  setCells(id, o.cells.filter((_, k) => k !== cell));
 }
 
 // ---------------------------------------------------------------------------

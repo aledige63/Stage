@@ -142,6 +142,13 @@ export function migrateObjects(d: SavedState & Legacy): SceneObject[] {
     if (mapped !== undefined) o = { ...rest, role: rest.role ?? (mapped ? 'subject' : undefined) };
     if ((d.fileVersion ?? VERSION) < 4 && o.kind !== 'manichino' && !mapped && !o.role && o.label?.trim()) o = { ...o, role: 'helper' };
     if (o.role !== undefined && !['subject', 'prop', 'helper'].includes(o.role)) o = { ...o, role: undefined };
+    // forma modellata: solo celle valide (tre numeri per angolo, max > min), e solo su cubi e pannelli
+    if (o.cells !== undefined) {
+      const vec = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number' && Number.isFinite(n));
+      const cells = (o.kind === 'cubo' || o.kind === 'pannello') && Array.isArray(o.cells)
+        ? o.cells.filter(c => !!c && vec(c.min) && vec(c.max) && c.min.every((v, i) => c.max[i] > v)) : [];
+      o = { ...o, cells: cells.length ? cells.map(c => ({ min: [...c.min] as Vec3, max: [...c.max] as Vec3 })) : undefined };
+    }
     if (o.id !== MANNEQUIN_ID || o.color) return o;
     // il vecchio manichino unico: colore dallo stile, altezza e keyframe del soggetto
     const keys = d.subjectKeys?.map(k => ({ id: k.id, time: k.time, easing: k.easing, pos: k.pos, rot: [0, k.yaw, 0] as Vec3, scale: [1, 1, 1] as Vec3 }));

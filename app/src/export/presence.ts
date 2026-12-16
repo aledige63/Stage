@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { objectHeight, MANNEQUIN_HEIGHT, type AppState, type ObjectKind, type SceneObject } from '../store';
+import { objectHeight, MANNEQUIN_HEIGHT, type AppState, type BoxCell, type ObjectKind, type SceneObject } from '../store';
 import { applyToCamera } from '../engine/cameraOps';
 import { buildMannequin } from '../engine/mannequin';
 import { applyPose } from '../engine/pose';
@@ -63,6 +63,17 @@ function primitiveShape(kind: keyof typeof PRIMITIVES) {
   return v;
 }
 
+function cellsShape(cells: BoxCell[]): Shape {
+  const out: Shape = { verts: [], tris: [] };
+  for (const c of cells) {
+    const g = new THREE.BoxGeometry(c.max[0] - c.min[0], c.max[1] - c.min[1], c.max[2] - c.min[2])
+      .translate((c.max[0] + c.min[0]) / 2, (c.max[1] + c.min[1]) / 2, (c.max[2] + c.min[2]) / 2);
+    shapeOf(g, undefined, out);
+    g.dispose();
+  }
+  return out;
+}
+
 let probe: THREE.Group | null = null;
 const mannequinCache = new Map<string, Shape>();
 /** Sagoma del manichino alto 1,8 m nella posa data, nello spazio del manichino (piedi a terra). */
@@ -99,7 +110,8 @@ function figureShape(s: AppState, o: SceneObject, t: number): Shape | null {
   }
   if (o.kind === 'importato') return null;
   m.compose(new THREE.Vector3(...p.pos), new THREE.Quaternion().setFromEuler(new THREE.Euler(p.rot[0] * DEG, p.rot[1] * DEG, p.rot[2] * DEG)), new THREE.Vector3(...p.scale));
-  const sh = primitiveShape(o.kind);
+  // forma modellata con l'estrusione: una scatola per cella
+  const sh = o.cells?.length ? cellsShape(o.cells) : primitiveShape(o.kind);
   return { verts: sh.verts.map(v => v.clone().applyMatrix4(m)), tris: sh.tris };
 }
 
