@@ -5,6 +5,12 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 
 ## [Unreleased]
 
+### Fixed
+- **Photos that are not 16:9: every handle stays reachable**: a photo with a different shape is cropped to
+  fill the frame, and the starting handles of the lines (and of the rectangle, scale and shadow) could
+  fall in the cropped part, out of reach. They now start inside the visible part of the photo, **Put the
+  lines back in the middle** puts them there too, and a handle dragged past the edge of the frame stops at it.
+
 ## [0.11.0] — 2026-12-15
 
 ### Added

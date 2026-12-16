@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PHOTO_ALIGN, store, type Aspect, type CameraState, type Vec3 } from '../store';
 import { applyToCamera, aspectValue } from '../engine/cameraOps';
-import { frameToPhoto, photoToFrame, solvePhotoMatch, type PhotoLine, type PhotoPoint } from '../engine/photoMatch';
+import { clampVisible, frameToPhoto, photoToFrame, solvePhotoMatch, toVisible, visibleWindow, type PhotoLine, type PhotoPoint } from '../engine/photoMatch';
 
 /** "Scatta" una foto con una camera nota: dove cadono i punti del mondo sulla foto. */
 function shooter(c: CameraState, aspect: Aspect, photoAspect: number) {
@@ -221,5 +221,28 @@ describe('luce dall\'ombra', () => {
       expect(r.light.elevation).toBeCloseTo(light.elevation, 2);
       expect(r.height).toBeCloseTo(1.2, 3);
     }
+  });
+});
+
+describe('parte visibile di una foto non 16:9', () => {
+  const fa = 16 / 9;
+  it('una foto più alta perde una fascia sopra e sotto; le maniglie di partenza vi rientrano', () => {
+    const pa = 2000 / 1400;
+    const { u, v } = visibleWindow(pa, fa);
+    expect(u).toEqual([0, 1]);
+    expect(v[0]).toBeCloseTo(0.0982, 3);
+    expect(v[1]).toBeCloseTo(0.9018, 3);
+    // la maniglia a 0,95 della foto intera cade fuori dal fotogramma; portata nella parte visibile ci rientra
+    expect(Math.abs(photoToFrame([0.12, 0.95], pa, fa)[1])).toBeGreaterThan(1 / fa);
+    const q = photoToFrame(toVisible([0.12, 0.95], pa, fa), pa, fa);
+    expect(Math.abs(q[1])).toBeLessThanOrEqual(1 / fa);
+    expect(clampVisible([0.5, 0.99], pa, fa)[1]).toBeCloseTo(v[1], 6);
+  });
+  it('una foto più larga perde una fascia a ogni lato; una foto 16:9 si vede tutta', () => {
+    const { u, v } = visibleWindow(21 / 9, fa);
+    expect(v).toEqual([0, 1]);
+    expect(u[0]).toBeGreaterThan(0.1);
+    expect(toVisible([0.5, 0.5], 21 / 9, fa)).toEqual([0.5, 0.5]);
+    expect(visibleWindow(fa, fa)).toEqual({ u: [0, 1], v: [0, 1] });
   });
 });

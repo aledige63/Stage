@@ -63,6 +63,32 @@ export function photoToFrame(p: PhotoPoint, photoAspect: number, frameAspect: nu
   return [(p[0] - 0.5) * 2, -(p[1] - 0.5) * 2 / photoAspect];
 }
 
+/**
+ * La parte della foto che si vede nel fotogramma, in coordinate della foto (0..1): una foto più alta
+ * del fotogramma perde una fascia sopra e una sotto, una più larga una fascia a ogni lato.
+ */
+export function visibleWindow(photoAspect: number, frameAspect: number): { u: [number, number]; v: [number, number] } {
+  if (photoAspect >= frameAspect) {
+    const w = frameAspect / photoAspect;
+    return { u: [0.5 - w / 2, 0.5 + w / 2], v: [0, 1] };
+  }
+  const h = photoAspect / frameAspect;
+  return { u: [0, 1], v: [0.5 - h / 2, 0.5 + h / 2] };
+}
+
+/** Un punto pensato per la foto intera (0..1) portato nella stessa posizione relativa della parte visibile. */
+export function toVisible(p: PhotoPoint, photoAspect: number, frameAspect: number): PhotoPoint {
+  const { u, v } = visibleWindow(photoAspect, frameAspect);
+  const r = (x: number) => Number(x.toFixed(5));
+  return [r(u[0] + p[0] * (u[1] - u[0])), r(v[0] + p[1] * (v[1] - v[0]))];
+}
+
+/** Un punto della foto tenuto dentro la parte visibile. */
+export function clampVisible(p: PhotoPoint, photoAspect: number, frameAspect: number): PhotoPoint {
+  const { u, v } = visibleWindow(photoAspect, frameAspect);
+  return [Math.min(u[1], Math.max(u[0], p[0])), Math.min(v[1], Math.max(v[0], p[1]))];
+}
+
 /** Inverso di photoToFrame. */
 export function frameToPhoto(q: [number, number], photoAspect: number, frameAspect: number): PhotoPoint {
   if (photoAspect >= frameAspect) return [q[0] / (2 * (photoAspect / frameAspect)) + 0.5, -q[1] * frameAspect / 2 + 0.5];

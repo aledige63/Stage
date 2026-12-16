@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_PHOTO_ALIGN, LINES_1VP, LINES_2VP, setState, setStyle, store, useApp, type AppState, type EnvPhoto, type PhotoAlign } from '../store';
 import { aspectValue, FOCAL_MAX, FOCAL_MIN, pitchDegrees } from '../engine/cameraOps';
-import { frameToPhoto, lightFromShadow, photoToFrame, solvePhotoMatch, type LightMatchResult, type PhotoLine, type PhotoMatchResult, type PhotoPoint } from '../engine/photoMatch';
+import { clampVisible, frameToPhoto, lightFromShadow, photoToFrame, toVisible, visibleWindow, solvePhotoMatch, type LightMatchResult, type PhotoLine, type PhotoMatchResult, type PhotoPoint } from '../engine/photoMatch';
 import { toBaseCamera } from '../engine/subjectMotion';
 import { useT, type TKey } from '../i18n';
 
@@ -62,7 +62,7 @@ export function lightMatchOf(s: Pick<AppState, 'photo' | 'aspect'>): LightMatchR
   const p = s.photo;
   const r = photoMatchOf(s);
   if (!p || !r?.ok) return null;
-  const sh = p.align.shadow ?? DEFAULT_SHADOW;
+  const sh = shadowOf(p.align, p.width / p.height, aspectValue(s.aspect));
   const camera = { ...r.camera, focal: Math.min(FOCAL_MAX, Math.max(FOCAL_MIN, r.focal)) };
   return lightFromShadow(camera, s.aspect, p.width / p.height, sh[0], sh[1], sh[2]);
 }
@@ -86,18 +86,46 @@ const ZOOM = 4;
 const LOUPE = 180;
 const FINE = 0.2;
 
-function handlePoint(align: PhotoAlign, id: HandleId): PhotoPoint {
+/** Ombra della luce: quella segnata, altrimenti la posizione di partenza dentro la parte visibile della foto. */
+function shadowOf(align: PhotoAlign, pa: number, fa: number): [PhotoPoint, PhotoPoint, PhotoPoint] {
+  return align.shadow ?? DEFAULT_SHADOW.map(p => toVisible(p, pa, fa)) as [PhotoPoint, PhotoPoint, PhotoPoint];
+}
+
+/**
+ * Le posizioni di partenza di linee, rettangolo, segmento di scala e origine, dentro la parte della foto
+ * che si vede: una foto che non è 16:9 viene ritagliata, e le maniglie nella parte tagliata non si
+ * potrebbero prendere.
+ */
+function startHandles(mode: PhotoAlign['mode'], pa: number, fa: number): Pick<PhotoAlign, 'lines' | 'rect' | 'ref' | 'origin'> {
+  const map = <T extends PhotoPoint[]>(list: T) => list.map(p => toVisible(p, pa, fa)) as T;
+  return {
+    lines: (mode === '1vp' ? LINES_1VP : LINES_2VP).map(l => map(l)) as PhotoAlign['lines'],
+    rect: map(DEFAULT_PHOTO_ALIGN.rect),
+    ref: map(DEFAULT_PHOTO_ALIGN.ref),
+    origin: toVisible(DEFAULT_PHOTO_ALIGN.origin, pa, fa),
+  };
+}
+
+const same = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);
+
+/** Le maniglie sono ancora nelle posizioni di partenza della foto intera, non toccate dall'utente. */
+function untouchedStart(a: PhotoAlign): boolean {
+  const d = DEFAULT_PHOTO_ALIGN;
+  return same(a.lines, a.mode === '1vp' ? LINES_1VP : LINES_2VP) && same(a.rect, d.rect) && same(a.ref, d.ref) && same(a.origin, d.origin);
+}
+
+function handlePoint(align: PhotoAlign, id: HandleId, pa: number, fa: number): PhotoPoint {
   if (id === 'o') return align.origin;
-  if (id[0] === 's') return (align.shadow ?? DEFAULT_SHADOW)[Number(id[1])];
+  if (id[0] === 's') return shadowOf(align, pa, fa)[Number(id[1])];
   if (id[0] === 'k') return align.rect[Number(id[1])];
   if (id[0] === 'r') return align.ref[Number(id[1])];
   return align.lines[Number(id[1])][Number(id[2])];
 }
 
-function moveHandle(align: PhotoAlign, id: HandleId, p: PhotoPoint): Partial<PhotoAlign> {
+function moveHandle(align: PhotoAlign, id: HandleId, p: PhotoPoint, pa: number, fa: number): Partial<PhotoAlign> {
   if (id === 'o') return { origin: p };
   if (id[0] === 's') {
-    const shadow = [...(align.shadow ?? DEFAULT_SHADOW)] as [PhotoPoint, PhotoPoint, PhotoPoint];
+    const shadow = [...shadowOf(align, pa, fa)] as [PhotoPoint, PhotoPoint, PhotoPoint];
     shadow[Number(id[1])] = p;
     return { shadow };
   }
@@ -155,6 +183,18 @@ export function PhotoOverlay() {
     }
   }, [editing, lightTool, photo?.align, photo?.width, aspect]);
 
+  // foto appena caricata (maniglie ancora nelle posizioni di partenza): se non è 16:9 una parte resta
+  // fuori dal fotogramma, quindi le maniglie partono dentro la parte visibile
+  useEffect(() => {
+    const p = store.getState().photo;
+    if (!editing || !p?.width || !p.height || !untouchedStart(p.align)) return;
+    const pa = p.width / p.height;
+    const fa = aspectValue(store.getState().aspect);
+    const { u, v } = visibleWindow(pa, fa);
+    if (u[0] === 0 && v[0] === 0) return;
+    patchAlign(startHandles(p.align.mode, pa, fa));
+  }, [editing, photo?.id, photo?.width, photo?.height, aspect]);
+
   if (!photo?.data || !(photo.show || editing)) return null;
   const fa = aspectValue(aspect);
   const pa = photo.width / photo.height;
@@ -171,9 +211,10 @@ export function PhotoOverlay() {
     const dx = ((e.clientX - last.current.x) / r.width) * 2 * k;
     const dy = (((e.clientY - last.current.y) / r.width) * 2) * k;
     last.current = { x: e.clientX, y: e.clientY };
-    const q = photoToFrame(handlePoint(s.photo.align, drag), pa, fa);
-    const p = frameToPhoto([q[0] + dx, q[1] - dy], pa, fa);
-    patchAlign(moveHandle(s.photo.align, drag, [Number(p[0].toFixed(5)), Number(p[1].toFixed(5))]));
+    const q = photoToFrame(handlePoint(s.photo.align, drag, pa, fa), pa, fa);
+    // la maniglia resta dentro la parte visibile della foto, dove si può riprendere
+    const p = clampVisible(frameToPhoto([q[0] + dx, q[1] - dy], pa, fa), pa, fa);
+    patchAlign(moveHandle(s.photo.align, drag, [Number(p[0].toFixed(5)), Number(p[1].toFixed(5))], pa, fa));
   };
   const endDrag = () => { setDrag(null); last.current = null; };
 
@@ -241,7 +282,7 @@ export function PhotoOverlay() {
             </>
           )}
       {lightTool && (() => {
-        const [b, tp, tip] = (a.shadow ?? DEFAULT_SHADOW).map(F);
+        const [b, tp, tip] = shadowOf(a, pa, fa).map(F);
         return (
           <g>
             <line x1={b[0]} y1={b[1]} x2={tp[0]} y2={tp[1]} stroke="#fff" strokeWidth={2} vectorEffect="non-scaling-stroke" />
@@ -267,7 +308,7 @@ export function PhotoOverlay() {
   if (drag) {
     const W = widthPx;
     const H = W / fa;
-    const [cx, cy] = F(handlePoint(a, drag));
+    const [cx, cy] = F(handlePoint(a, drag, pa, fa));
     const px = ((cx + 1) / 2) * W;
     const py = ((cy * fa + 1) / 2) * H;
     const sx = pa >= fa ? pa / fa : 1;
@@ -307,7 +348,7 @@ export function PhotoOverlay() {
           {rectShown && a.rect.map((p, k) => handle(`k${k}` as HandleId, p, COLORS.rect))}
           {a.scaleKind === 'distance' && [handle('r0', a.ref[0], COLORS.ref), handle('r1', a.ref[1], COLORS.ref)]}
           {handle('o', a.origin, COLORS.origin)}
-          {lightTool && (a.shadow ?? DEFAULT_SHADOW).map((p, i) => handle(`s${i}` as HandleId, p, ['#fff', COLORS.sun, COLORS.shadow][i]))}
+          {lightTool && shadowOf(a, pa, fa).map((p, i) => handle(`s${i}` as HandleId, p, ['#fff', COLORS.sun, COLORS.shadow][i]))}
         </svg>
       )}
       {editing && loupe}
@@ -332,10 +373,17 @@ const ERRORS: Record<string, TKey> = {
 
 /** Cambia modalità; le linee ancora nella posizione di partenza passano a quella dell'altra modalità. */
 function setMode(mode: PhotoAlign['mode']) {
-  const a = store.getState().photo?.align;
-  if (!a || a.mode === mode) return;
-  const untouched = JSON.stringify(a.lines) === JSON.stringify(mode === '1vp' ? LINES_2VP : LINES_1VP);
-  patchAlign({ mode, ...(untouched ? { lines: mode === '1vp' ? LINES_1VP : LINES_2VP } : {}) });
+  const s = store.getState();
+  const p = s.photo;
+  const a = p?.align;
+  if (!p || !a || a.mode === mode) return;
+  const pa = p.width / p.height;
+  const fa = aspectValue(s.aspect);
+  // linee ancora nella partenza dell'altra modalità (sulla foto intera o nella parte visibile)
+  const other = mode === '1vp' ? '2vp' : '1vp';
+  const raw = same(a.lines, other === '1vp' ? LINES_1VP : LINES_2VP);
+  const fitted = pa > 0 && same(a.lines, startHandles(other, pa, fa).lines);
+  patchAlign({ mode, ...(raw ? { lines: mode === '1vp' ? LINES_1VP : LINES_2VP } : fitted ? { lines: startHandles(mode, pa, fa).lines } : {}) });
 }
 
 /** Campo numerico positivo (metri o millimetri). */
@@ -457,7 +505,7 @@ export function PhotoPanel() {
                     : <p className="note warn">{t(`photo.lightErr.${light.error}` as TKey)}</p>)}
                 </>
               )}
-              <button className="wide" onClick={() => patchAlign({ lines: a.mode === '1vp' ? LINES_1VP : LINES_2VP, origin: DEFAULT_PHOTO_ALIGN.origin, ref: DEFAULT_PHOTO_ALIGN.ref, rect: DEFAULT_PHOTO_ALIGN.rect })}>{t('photo.resetLines')}</button>
+              <button className="wide" onClick={() => photo && patchAlign(startHandles(a.mode, photo.width / photo.height, aspectValue(aspect)))}>{t('photo.resetLines')}</button>
             </>
           )}
           <p className="note">{t('photo.onlyHere')}</p>
