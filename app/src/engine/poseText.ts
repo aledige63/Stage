@@ -86,11 +86,14 @@ export function describePose(pose: MannequinPose | undefined): string {
     if (Math.abs(v('bodySide')) >= 20) parts.push(`its whole body tilted to ${side(v('bodySide'))}`);
   }
   // busto
-  const bend = v('torsoBend');
+  // il bacino porta il busto: nel testo conta la somma (stesse frasi di sempre)
+  const bend = v('torsoBend') + v('pelvisBend');
+  const lean = v('torsoSide') + v('pelvisSide');
+  const twist = v('torsoTwist') + v('pelvisTwist');
   if (bend >= 20) parts.push(bend >= 60 ? 'torso bent deeply forward' : 'torso bent forward');
   else if (bend <= -15) parts.push('torso leaning back');
-  if (Math.abs(v('torsoSide')) >= 15) parts.push(`torso leaning to ${side(v('torsoSide'))}`);
-  if (Math.abs(v('torsoTwist')) >= 20) parts.push(`torso twisted to ${side(v('torsoTwist'))}`);
+  if (Math.abs(lean) >= 15) parts.push(`torso leaning to ${side(lean)}`);
+  if (Math.abs(twist) >= 20) parts.push(`torso twisted to ${side(twist)}`);
   // testa
   if (Math.abs(v('headTurn')) >= 20) parts.push(`head turned to ${side(v('headTurn'))}`);
   if (v('headNod') >= 20) parts.push('head bowed');

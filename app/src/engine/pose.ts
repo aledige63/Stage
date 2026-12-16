@@ -10,6 +10,7 @@ export type PoseKey =
   | 'bodyLean' | 'bodySide'
   | 'headTurn' | 'headNod' | 'headTilt'
   | 'torsoBend' | 'torsoSide' | 'torsoTwist'
+  | 'pelvisBend' | 'pelvisSide' | 'pelvisTwist'
   | 'lArmForward' | 'lArmSide' | 'lArmTwist' | 'lElbow'
   | 'rArmForward' | 'rArmSide' | 'rArmTwist' | 'rElbow'
   | 'lLegForward' | 'lLegSide' | 'lKnee'
@@ -17,7 +18,7 @@ export type PoseKey =
 
 export type MannequinPose = Partial<Record<PoseKey, number>>;
 
-export type PoseGroup = 'body' | 'head' | 'torso' | 'lArm' | 'rArm' | 'lLeg' | 'rLeg';
+export type PoseGroup = 'body' | 'head' | 'torso' | 'pelvis' | 'lArm' | 'rArm' | 'lLeg' | 'rLeg';
 
 export interface PoseJoint {
   key: PoseKey;
@@ -34,13 +35,15 @@ export const POSE_JOINTS: PoseJoint[] = [
   j('bodyLean', 'body', -90, 90), j('bodySide', 'body', -90, 90),
   j('headTurn', 'head', -80, 80), j('headNod', 'head', -45, 60), j('headTilt', 'head', -40, 40),
   j('torsoBend', 'torso', -30, 90), j('torsoSide', 'torso', -40, 40), j('torsoTwist', 'torso', -60, 60),
+  // bacino: busto e bacino insieme sopra le gambe ferme (inchino a schiena dritta, anche ruotati)
+  j('pelvisBend', 'pelvis', -30, 90), j('pelvisSide', 'pelvis', -30, 30), j('pelvisTwist', 'pelvis', -45, 45),
   j('lArmForward', 'lArm', -60, 180), j('lArmSide', 'lArm', -10, 180), j('lArmTwist', 'lArm', -90, 90), j('lElbow', 'lArm', 0, 145),
   j('rArmForward', 'rArm', -60, 180), j('rArmSide', 'rArm', -10, 180), j('rArmTwist', 'rArm', -90, 90), j('rElbow', 'rArm', 0, 145),
   j('lLegForward', 'lLeg', -30, 120), j('lLegSide', 'lLeg', -10, 60), j('lKnee', 'lLeg', 0, 150),
   j('rLegForward', 'rLeg', -30, 120), j('rLegSide', 'rLeg', -10, 60), j('rKnee', 'rLeg', 0, 150),
 ];
 
-export const POSE_GROUPS: PoseGroup[] = ['body', 'head', 'torso', 'lArm', 'rArm', 'lLeg', 'rLeg'];
+export const POSE_GROUPS: PoseGroup[] = ['body', 'head', 'torso', 'pelvis', 'lArm', 'rArm', 'lLeg', 'rLeg'];
 
 
 export const poseValue = (pose: MannequinPose | undefined, key: PoseKey) => pose?.[key] ?? 0;
@@ -141,6 +144,7 @@ export function applyPose(rig: THREE.Object3D, pose: MannequinPose | undefined) 
   // testa e torso: prima l'inclinazione laterale, poi in avanti, poi la rotazione
   J.neck.rotation.set(p('headNod'), p('headTurn'), -p('headTilt'), 'YXZ');
   J.torso.rotation.set(p('torsoBend'), p('torsoTwist'), -p('torsoSide'), 'YXZ');
+  J.pelvis?.rotation.set(p('pelvisBend'), p('pelvisTwist'), -p('pelvisSide'), 'YXZ');
   for (const [side, s] of [['l', 1], ['r', -1]] as const) {
     // braccio: rotazione sul proprio asse, poi apertura, poi in avanti
     J[`${side}Shoulder`].rotation.set(-p(`${side}ArmForward`), s * p(`${side}ArmTwist`), s * p(`${side}ArmSide`), 'XZY');
@@ -209,7 +213,7 @@ function segmentOf(p: P3): string {
   const [x, y] = p;
   if (y >= 1.47) return 'neck';
   if (y >= 1.05) return 'torso';
-  if (y >= 0.9) return 'hips';
+  if (y >= 0.9) return 'pelvis';
   const side = x >= 0 ? 'l' : 'r';
   return y >= 0.5 ? `${side}Hip` : `${side}Knee`;
 }

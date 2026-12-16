@@ -34,9 +34,11 @@ export function buildMannequin(mat: THREE.Material): THREE.Group {
   rig.userData.part = 'manichino';
   g.add(rig);
   const hips = joint(rig, 'hips', 0, 0.95, 0);
-  add(hips, cap(0.14, 0.08), 0, 0.03, 0, { scale: [1.1, 1, 0.75] });
+  // bacino: porta il busto e piega, inclina o ruota sopra le gambe (che restano attaccate a hips)
+  const pelvis = joint(hips, 'pelvis', 0, 0, 0);
+  add(pelvis, cap(0.14, 0.08), 0, 0.03, 0, { scale: [1.1, 1, 0.75] });
   // busto, collo e testa (con "visiera" per leggere la direzione dello sguardo)
-  const torso = joint(hips, 'torso', 0, 0.1, 0);
+  const torso = joint(pelvis, 'torso', 0, 0.1, 0);
   add(torso, cap(0.16, 0.28), 0, 0.22, 0, { scale: [1.15, 1, 0.7] });
   const neck = joint(torso, 'neck', 0, 0.42, 0);
   add(neck, new THREE.CylinderGeometry(0.045, 0.05, 0.12, 16), 0, 0.05, 0);

@@ -6,6 +6,10 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 ## [Unreleased]
 
 ### Added
+- **Mannequin pelvis**: a new **Pelvis** group in the pose bends forward, tilts sideways and twists
+  the pelvis with the whole upper body above the legs, which stay where they are (a bow with a straight
+  back, a turn of the hips). Combined with the torso it reaches deeper bends. In the texts the pelvis
+  counts as the torso, with the same wording as before.
 - **Move a single face (G)**: in the director view, mouse on a face of a cube or panel and **G** moves
   that face along its normal, to lengthen or shorten that part after an extrusion without scaling the
   whole object. Faces attached on the same plane follow it (thicken the back of a bed and the back of
