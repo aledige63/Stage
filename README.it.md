@@ -132,11 +132,13 @@ raggrupparli (per esempio un divano fatto di blocchi). Un clic su un membro sele
 doppio clic il pezzo da solo; **Ctrl+Shift+G** separa. **Un gruppo con un nome dato da te** («sofa») è un
 solo oggetto nei prompt e nel pacchetto: «The gray blocks represent a sofa …», con le misure di tutta la
 forma; i pezzi vanno nel manifest come `parts`. I gruppi con nome automatico («Gruppo 3») restano fuori dai testi.
-**Estrudi una faccia** di un cubo o di un pannello: mouse sulla faccia e **E** (o i pulsanti nel pannello
-dell'oggetto) aggiunge un blocco attaccato a quella faccia, pronto da tirare da un lato, per fare forme a L,
-gradini o un divano ad angolo. Il pezzo entra nel gruppo del blocco, così il divano resta un oggetto unico;
-**Shift+E** crea invece un pezzo a sé (per esempio un secondo cuscino). Sul blocco selezionato la faccia
-sotto il mouse si illumina.
+**Estrudi una faccia** di un cubo o di un pannello: mouse sulla faccia e **E**. La parte nuova segue il mouse
+e il blocco resta un oggetto unico, con lo spigolo dove è avvenuta l'estrusione; ogni faccia si può estrudere
+di nuovo, per forme a L, gradini o la testiera di un letto. **Ctrl+E** (o Shift+E) crea invece un blocco a sé.
+**G** sposta la faccia sotto il mouse, per allungare o accorciare quella parte senza scalare tutto l'oggetto.
+In entrambi i casi puoi scrivere la misura in centimetri; clic o **Invio** conferma, **Esc** annulla.
+I pulsanti in alto a destra nella vista regia mostrano la scena da **sopra, sotto, sinistra, destra,
+davanti o dietro**.
 **Direzione della luce a scelta** (stesso punto) sposta il sole: azimut e altezza, visibile come sfera gialla
 in vista regia. La luce che imposti va nel pacchetto per il Compiler solo come dato, mai nei prompt.
 

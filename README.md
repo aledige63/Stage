@@ -129,10 +129,13 @@ keep the name you gave, so they stay out of the prompts until you name them (han
 group, a double-click the piece alone; **Ctrl+Shift+G** ungroups. **A group you name** ("sofa") is one
 object in the prompts and in the package: "The gray blocks represent a sofa …", with the size of the whole
 shape; its pieces go in the manifest as `parts`. Groups with an automatic name ("Group 3") stay out of the texts.
-**Extrude a face** of a cube or panel: mouse on the face and **E** (or the buttons in the object panel)
-adds a block against that face, ready to pull from one side, to build L shapes, steps or a corner sofa.
-The piece joins the block's group, so the sofa stays one object; **Shift+E** makes a separate piece (a
-second cushion, for example). On a selected block the face under the mouse lights up.
+**Extrude a face** of a cube or panel: mouse on the face and **E**. The new part follows the mouse and the
+block stays one object, with an edge where the extrusion happened; any face can be extruded again, for L
+shapes, steps or a headboard. **Ctrl+E** (or Shift+E) makes a separate block instead. **G** moves the face
+under the mouse, to lengthen or shorten that part without scaling the whole object. In both you can type
+the size in centimeters; click or **Enter** confirms, **Esc** cancels.
+The buttons at the top right of the director view show the scene from the **top, bottom, left, right,
+front or back**.
 **Choose the light direction** (same place) moves the sun: azimuth and height, shown as a yellow sphere
 in the director view. A light you set goes into the Compiler package as data only, never into the prompts.
 

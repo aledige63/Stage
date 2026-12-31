@@ -5,6 +5,8 @@ Tutte le modifiche rilevanti di Stage sono elencate qui (in inglese).
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-31
+
 ### Added
 - **Mannequin pelvis**: a new **Pelvis** group in the pose bends forward, tilts sideways and twists
   the pelvis with the whole upper body above the legs, which stay where they are (a bow with a straight
@@ -471,6 +473,7 @@ First numbered release.
 - Italian and English interface.
 - Windows and macOS launchers; online version on GitHub Pages.
 
+[0.12.0]: https://github.com/aledige63/Stage/releases/tag/v0.12.0
 [0.11.0]: https://github.com/aledige63/Stage/releases/tag/v0.11.0
 [0.10.60]: https://github.com/aledige63/Stage/releases/tag/v0.10.60
 [0.10.50]: https://github.com/aledige63/Stage/releases/tag/v0.10.50
